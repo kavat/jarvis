@@ -71,13 +71,24 @@
         <div class="choice">
           <label><input type="radio" name="brain" value="free" checked> Gratis (FreeLLMAPI)</label>
           <label><input type="radio" name="brain" value="openai"> OpenAI</label>
+          <label><input type="radio" name="brain" value="ollama"> Ollama (locale)</label>
+        </div>
+
+        <div id="ollamaBox" hidden>
+          <small class="state" id="ollamaState"></small>
+          <div class="field">
+            <select id="ollamaModel">
+              <option value="">Caricamento modelli...</option>
+            </select>
+          </div>
+          <p class="fine">Utilizza un modello installato localmente tramite Ollama.</p>
         </div>
 
         <div id="freeBox">
           <small class="state" id="freeState"></small>
           <ol class="howto">
             <li>Installa <b>FreeLLMAPI</b> (gratis, open source): <a href="https://github.com/tashfeenahmed/freellmapi/releases/latest" target="_blank" rel="noopener">scarica per Windows o Mac ↗</a>. Resta acceso con un'icona vicino all'orologio.</li>
-            <li>Apri <a id="freeDash" href="http://localhost:3001" target="_blank" rel="noopener">il pannello di FreeLLMAPI ↗</a>, vai su <b>Keys</b> e incolla almeno una chiave gratuita. Più ne metti, più Jarvis ha cervelli di riserva:
+            <li>Apri <a id="freeDash" href="http://localhost:31415" target="_blank" rel="noopener">il pannello di FreeLLMAPI ↗</a>, vai su <b>Keys</b> e incolla almeno una chiave gratuita. Più ne metti, più Jarvis ha cervelli di riserva:
               <span class="keys">
                 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google ↗</a>
                 <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq ↗</a>
@@ -112,6 +123,16 @@
         <div class="choice">
           <label><input type="radio" name="voice" value="free" checked> Voce gratuita</label>
           <label><input type="radio" name="voice" value="eleven"> ElevenLabs</label>
+          <label><input type="radio" name="voice" value="voicestudio"> VoiceStudio (locale)</label>
+
+          <div class="voiceStudioBox" style="margin-top: 8px;">
+            <label for="voiceStudioVoice" style="display:block; font-size:12px; opacity:.8; margin-bottom:4px;">
+              Nome / ID voce VoiceStudio
+            </label>
+            <input id="voiceStudioVoice" type="text" placeholder="es. Penelope (oppure default)" autocomplete="off">
+            <small class="state" id="voiceStudioState"></small>
+          </div>
+
         </div>
         <div class="field" id="elevenField">
           <input id="elevenKey" type="password" placeholder="sk_..." spellcheck="false">
@@ -130,6 +151,14 @@
           <p><b>Outlook</b>: Impostazioni → Calendario → <b>Calendari condivisi</b> → Pubblica un calendario → copia il link <b>ICS</b>.</p>
           <p class="fine">Il link resta solo sul tuo computer. Jarvis legge il calendario; gli impegni che aggiungi a voce restano nella sua agenda.</p>
         </details>
+      </section>
+
+      <section class="step">
+        <div class="step-head"><b>04</b><div><h3>Tema grafico <em>facoltativo</em></h3><p>Passa dall'interfaccia olografica J.A.R.V.I.S. all'Occhio di Sauron infuocato.</p></div></div>
+        <div class="choice">
+          <label><input type="radio" name="theme" value="jarvis" checked> J.A.R.V.I.S.</label>
+          <label><input type="radio" name="theme" value="sauron"> Occhio di Sauron</label>
+        </div>
       </section>
 
       <p class="setup-error" id="setupError"></p>

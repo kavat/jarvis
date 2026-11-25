@@ -5,6 +5,36 @@ const master = audioCtx.createGain();
 master.gain.value = 1;
 master.connect(audioCtx.destination);
 
+const currentTheme = () => (typeof window !== "undefined" && window.__jarvisTheme ? window.__jarvisTheme() : "jarvis");
+
+function makeSaturationCurve(amount = 28) {
+  const n = 256;
+  const curve = new Float32Array(n);
+  const k = typeof amount === "number" ? amount : 28;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
+  }
+  return curve;
+}
+
+function createDarkReverbBuffer(ctx, duration = 0.65, decay = 3.2) {
+  const rate = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(rate * duration));
+  const impulse = ctx.createBuffer(2, length, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = impulse.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const env = Math.pow(1 - i / length, decay);
+      const white = Math.random() * 2 - 1;
+      lp = lp * 0.78 + white * 0.22;
+      data[i] = lp * env * 0.55;
+    }
+  }
+  return impulse;
+}
+
 // ======================= VOCE =======================
 export class Mouth {
   constructor({ onLevel, onSentence, onIdle }) {
@@ -24,6 +54,7 @@ export class Mouth {
     this.analyser.connect(master);
     this.samples = new Float32Array(this.analyser.fftSize);
     this.fakeLevel = 0;
+    this.reverbImpulse = createDarkReverbBuffer(audioCtx);
     this.meter();
   }
   get busy() { return !!this.playing || this.queue.length > 0 || this.open; }
@@ -31,14 +62,20 @@ export class Mouth {
   // quality "high": frasi fisse (voce migliore, generate una volta e salvate); "fast": risposte al momento
   fetchAudio(text, quality = "fast") {
     this.cache ??= new Map();
-    if (this.cache.has(text)) return this.cache.get(text);
-    const p = this.rawAudio(text, quality);
-    this.cache.set(text, p);
-    p.then((b) => b || this.cache.delete(text));
+    const theme = currentTheme();
+    const key = `${theme}|${text}`;
+    if (this.cache.has(key)) return this.cache.get(key);
+    const p = this.rawAudio(text, quality, theme);
+    this.cache.set(key, p);
+    p.then((b) => b || this.cache.delete(key));
     return p;
   }
-  rawAudio(text, quality) {
-    return fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, quality }) })
+  rawAudio(text, quality, theme = currentTheme()) {
+    return fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, quality, theme }),
+    })
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`TTS ${r.status}`))))
       .then((buf) => audioCtx.decodeAudioData(buf))
       .catch((e) => { console.warn("[voice] TTS neurale non disponibile, uso la voce del browser", e); return null; });
@@ -52,6 +89,7 @@ export class Mouth {
     this.queue.push({ text: clean, meta, audio: audio ? Promise.resolve(audio) : this.fetchAudio(clean) });
     this.next();
   }
+
   async next() {
     if (this.playing || !this.queue.length) {
       if (!this.playing && !this.queue.length && !this.open) this.onIdle?.();
@@ -66,9 +104,44 @@ export class Mouth {
     if (buffer) {
       const src = audioCtx.createBufferSource();
       src.buffer = buffer;
-      src.connect(this.gain);
+      const isSauron = currentTheme() === "sauron";
+      let dur = buffer.duration;
+      if (isSauron) {
+        const rate = 0.82;
+        src.playbackRate.value = rate;
+        dur = buffer.duration / rate;
+
+        const lowShelf = audioCtx.createBiquadFilter();
+        lowShelf.type = "lowshelf";
+        lowShelf.frequency.value = 190;
+        lowShelf.gain.value = 9;
+
+        const lowPass = audioCtx.createBiquadFilter();
+        lowPass.type = "lowpass";
+        lowPass.frequency.value = 1450;
+        lowPass.Q.value = 1.1;
+
+        const shaper = audioCtx.createWaveShaper();
+        shaper.curve = makeSaturationCurve(32);
+        shaper.oversample = "2x";
+
+        const dryGain = audioCtx.createGain();
+        dryGain.gain.value = 0.92;
+
+        const convolver = audioCtx.createConvolver();
+        convolver.buffer = this.reverbImpulse;
+
+        const wetGain = audioCtx.createGain();
+        wetGain.gain.value = 0.24;
+
+        src.connect(lowShelf).connect(lowPass).connect(shaper);
+        shaper.connect(dryGain).connect(this.gain);
+        shaper.connect(convolver).connect(wetGain).connect(this.gain);
+      } else {
+        src.connect(this.gain);
+      }
       item.src = src;
-      this.onSentence?.(item.text, buffer.duration, item.meta);
+      this.onSentence?.(item.text, dur, item.meta);
       src.onended = () => { if (gen === this.generation) this.finish(); };
       src.start();
     } else {
@@ -82,7 +155,8 @@ export class Mouth {
   browserSpeak(item, gen) {
     const u = new SpeechSynthesisUtterance(item.text);
     u.lang = "it-IT";
-    u.rate = 1.02;
+    u.rate = currentTheme() === "sauron" ? 0.82 : 1.02;
+    u.pitch = currentTheme() === "sauron" ? 0.55 : 1.0;
     const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("it"));
     u.voice = voices.find((v) => /natural|online|neural/i.test(v.name) && /diego|giuseppe|male|uomo/i.test(v.name)) || voices.find((v) => /natural|online|neural/i.test(v.name)) || voices.find((v) => /google/i.test(v.name)) || voices[0] || null;
     const est = item.text.split(/\s+/).length / 2.6;
@@ -170,10 +244,6 @@ export class Music {
 }
 
 // ======================= ASCOLTO =======================
-// Strategia: un SOLO motore alla volta.
-//  - "browser": riconoscimento vocale di Chrome/Edge (veloce, nessuna allucinazione sul rumore)
-//  - "whisper": fallback locale con VAD (registra solo quando rileva voce vera)
-// Mentre JARVIS parla, il riconoscimento viene azzerato così la sua stessa voce non viene presa come domanda.
 export class Ears {
   constructor({ onFinal, onInterim, onMic, onState, onError }) {
     Object.assign(this, { onFinal, onInterim, onMic, onState, onError });
@@ -254,7 +324,6 @@ export class Ears {
     if (!this.rec || this.recRunning || this.paused) return;
     try { this.rec.start(); } catch {}
   }
-  // abort() scarta l'audio accumulato (cioè l'eco della voce di JARVIS); onend lo riavvia pulito
   flushBrowser() {
     if (this.rec && this.recRunning) try { this.rec.abort(); } catch {}
   }
@@ -285,7 +354,7 @@ export class Ears {
       } else if (speaking) {
         below = rms < threshold * 0.75 ? below + 1 : 0;
         const dur = performance.now() - started;
-        if (blocked || below > 45 || dur > 12000) { // ~750ms di silenzio
+        if (blocked || below > 45 || dur > 12000) {
           speaking = false; above = 0;
           if (blocked) { recorder.onstop = null; }
           try { recorder.stop(); } catch {}
@@ -344,17 +413,14 @@ function env(g, t, a, peak, d) {
 export const sfx = {
   wake() {
     const t = audioCtx.currentTime;
-    // sub boom
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.type = "sine"; o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(32, t + 1.4);
     env(g, t, 0.02, 0.9, 1.6); o.connect(g).connect(master); o.start(t); o.stop(t + 1.8);
-    // soffio che sale
     const n = audioCtx.createBufferSource(), f = audioCtx.createBiquadFilter(), ng = audioCtx.createGain();
     n.buffer = noiseBuffer(2.5); f.type = "bandpass"; f.Q.value = 1.4;
     f.frequency.setValueAtTime(180, t); f.frequency.exponentialRampToValueAtTime(5200, t + 0.9); f.frequency.exponentialRampToValueAtTime(900, t + 2.2);
     ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(0.22, t + 0.5); ng.gain.exponentialRampToValueAtTime(0.0001, t + 2.3);
     n.connect(f).connect(ng).connect(master); n.start(t); n.stop(t + 2.5);
-    // shimmer armonico
     [523.25, 783.99, 1046.5, 1567.98].forEach((fr, i) => {
       const s = audioCtx.createOscillator(), sg = audioCtx.createGain();
       s.type = "sine"; s.frequency.value = fr; s.detune.value = (i - 1.5) * 6;

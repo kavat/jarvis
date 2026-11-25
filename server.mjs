@@ -1,5 +1,13 @@
-// J.A.R.V.I.S. — server locale
-// Tiene le chiavi lontane dal browser, parla con l'AI (gratis via FreeLLMAPI oppure OpenAI), genera la voce e legge il calendario.
+// ============================================================================
+// server.mjs — Server locale J.A.R.V.I.S. / Sauron
+// ============================================================================
+// Responsabilità principali:
+// 1. Mantiene segreti e configurazioni sul disco in data/ (lontani dal browser).
+// 2. Espone gli endpoint REST/SSE per bootstrap, setup, agenda, TTS, STT, chat e finestre.
+// 3. Salva e legge lo stato persistente delle finestre in data/windows.json.
+// 4. Instrada le richieste AI tra FreeLLMAPI, Ollama e OpenAI con supporto strumenti (tools).
+// ============================================================================
+
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -10,6 +18,7 @@ import { networkInterfaces } from "node:os";
 import { fileURLToPath } from "node:url";
 import { loadCalendar, occurrences } from "./calendar.mjs";
 import * as free from "./cervello-gratis.mjs";
+import * as ollama from "./cervello-ollama.mjs";
 import { tryCalc, sayNumber } from "./calcolo.mjs";
 import { createMemory } from "./memoria.mjs";
 
@@ -17,22 +26,37 @@ const root = fileURLToPath(new URL("./", import.meta.url));
 const dataDir = join(root, "data");
 const dbFile = join(dataDir, "jarvis.json");
 const secretsFile = join(dataDir, "secrets.json");
+const windowsFile = join(dataDir, "windows.json"); // file persistente delle finestre olografiche
 const ttsDir = join(dataDir, "tts-cache");
 const memory = createMemory(join(dataDir, "JARVIS-MEMORIA.md"));
+
+const VOICESTUDIO_URL = (process.env.VOICESTUDIO_URL || "http://127.0.0.1:3900").replace(/\/$/, "");
+const VOICESTUDIO_MODEL = process.env.VOICESTUDIO_MODEL || "omnivoice";
+const currentVoiceStudioVoice = () => (process.env.VOICESTUDIO_VOICE || secrets.VOICESTUDIO_VOICE || "default").trim();
 const VOICE_PORT = Number(process.env.JARVIS_VOICE_PORT) || 8765;
 const VOICE_URL = `http://127.0.0.1:${VOICE_PORT}`;
 const OPENAI_URL = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+const OLLAMA_URL = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/$/, "");
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.argv.includes("--lan") || process.env.JARVIS_LAN ? "0.0.0.0" : "127.0.0.1";
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".mp3": "audio/mpeg", ".png": "image/png",
 };
 
-// ---------------------------------------------------------------- dati e chiavi
+// Profilo TTS usato quando è attivo il tema "sauron" con voce neurale gratuita
+const SAURON_VOICE = {
+  voice: process.env.SAURON_TTS_VOICE || "it-IT-DiegoNeural",
+  rate: process.env.SAURON_TTS_RATE || "-14%",
+  pitch: process.env.SAURON_TTS_PITCH || "-18Hz",
+};
+
+// ---------------------------------------------------------------- dati, chiavi e finestre
 let db, secrets = {};
+
 async function loadData() {
   await mkdir(dataDir, { recursive: true });
   try { db = JSON.parse(await readFile(dbFile, "utf8")); } catch { db = {}; }
@@ -41,20 +65,65 @@ async function loadData() {
   db.memories ??= [];
   await saveData();
   try { secrets = JSON.parse(await readFile(secretsFile, "utf8")); } catch { secrets = {}; }
+  // Garantisce che data/windows.json esista già su disco fin dal primo avvio
+  if (!existsSync(windowsFile)) {
+    await writeFile(windowsFile, JSON.stringify([], null, 2));
+  }
 }
+
 const saveData = () => writeFile(dbFile, JSON.stringify(db, null, 2));
 const saveSecrets = () => writeFile(secretsFile, JSON.stringify(secrets, null, 2));
 const key = (name) => process.env[name] || secrets[name] || "";
-// Quale cervello usa Jarvis: "free" (FreeLLMAPI, gratis) oppure "openai" (a consumo).
-// Chi aveva già la chiave OpenAI resta su OpenAI finché non sceglie diversamente.
-const brainMode = () => process.env.JARVIS_BRAIN || secrets.BRAIN || (key("OPENAI_API_KEY") ? "openai" : "free");
-let lastBrain = null; // ultima AI che ha risposto (modalità gratis)
 
-// ---------------------------------------------------------------- servizio vocale (Python)
+// Valida e normalizza l'array delle finestre prima di scriverlo su data/windows.json
+function sanitizeWindows(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.slice(0, 60).map((w, i) => ({
+    id: String(w?.id || `win-${i}`),
+    tag: String(w?.tag || "MODULO OLOGRAFICO").slice(0, 80),
+    title: String(w?.title || "PANNELLO DATI").slice(0, 120),
+    content: typeof w?.content === "string" ? w.content.slice(0, 20000) : "",
+    editable: !!w?.editable,
+    x: Number.isFinite(Number(w?.x)) ? Math.round(Number(w.x)) : 90,
+    y: Number.isFinite(Number(w?.y)) ? Math.round(Number(w.y)) : 110,
+    width: Number.isFinite(Number(w?.width)) ? Math.max(240, Math.min(3840, Math.round(Number(w.width)))) : 340,
+    height: Number.isFinite(Number(w?.height)) ? Math.max(150, Math.min(2160, Math.round(Number(w.height)))) : 220,
+    zIndex: Number.isFinite(Number(w?.zIndex)) ? Math.round(Number(w.zIndex)) : 61 + i,
+  }));
+}
+
+async function loadSavedWindows() {
+  try {
+    await mkdir(dataDir, { recursive: true });
+    const raw = JSON.parse(await readFile(windowsFile, "utf8"));
+    return sanitizeWindows(Array.isArray(raw) ? raw : raw?.windows);
+  } catch {
+    return [];
+  }
+}
+
+async function saveWindows(rawList) {
+  await mkdir(dataDir, { recursive: true });
+  const clean = sanitizeWindows(rawList);
+  await writeFile(windowsFile, JSON.stringify(clean, null, 2));
+  return clean;
+}
+
+const brainMode = () => {
+  const selected = process.env.JARVIS_BRAIN || secrets.BRAIN;
+  if (["free", "openai", "ollama"].includes(selected)) {
+    return selected;
+  }
+  return key("OPENAI_API_KEY") ? "openai" : "free";
+};
+let lastBrain = null;
+
+// ---------------------------------------------------------------- servizio vocale Python (TTS/STT)
 function pythonPath() {
   const win = join(root, ".venv", "Scripts", "python.exe"), unix = join(root, ".venv", "bin", "python");
   return existsSync(win) ? win : existsSync(unix) ? unix : null;
 }
+
 const py = pythonPath();
 if (py) {
   const voice = spawn(py, [join(root, "voice_service.py")], { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, JARVIS_VOICE_PORT: String(VOICE_PORT) } });
@@ -66,9 +135,10 @@ if (py) {
   console.log("[voce] ambiente Python non trovato: userò la voce del browser. Esegui `npm run setup` per la voce neurale.");
 }
 
-// ---------------------------------------------------------------- agenda (calendario + impegni aggiunti a voce)
+// ---------------------------------------------------------------- agenda locale + calendario ICS
 const dayStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const hhmm = (d) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+
 async function agenda(days = 7) {
   const from = dayStart(), to = new Date(from.getTime() + days * 864e5);
   const cal = await loadCalendar(key("CALENDAR_ICS_URL"));
@@ -78,14 +148,17 @@ async function agenda(days = 7) {
   const all = [...occurrences(cal.events, from, to), ...local].sort((a, b) => a.start - b.start);
   return { all, error: cal.error, connected: !!key("CALENDAR_ICS_URL") };
 }
+
 function forClient(e) {
   return { id: e.id, title: e.title, time: e.allDay ? "" : hhmm(e.start), minutes: e.allDay ? -1 : e.start.getHours() * 60 + e.start.getMinutes(), start: e.start.toISOString(), allDay: e.allDay, source: e.source };
 }
+
 async function todayAgenda() {
   const { all, error, connected } = await agenda(7);
   const end = new Date(dayStart().getTime() + 864e5);
   return { today: all.filter((e) => e.start < end).map(forClient), week: all.length, error, connected };
 }
+
 function agendaText(all) {
   if (!all.length) return "Nessun impegno nei prossimi 7 giorni.";
   const fmtDay = (d) => d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
@@ -98,7 +171,7 @@ function agendaText(all) {
   return [...byDay].map(([d, list]) => `- ${d}: ${list.join("; ")}`).join("\n");
 }
 
-// ---------------------------------------------------------------- briefing
+// ---------------------------------------------------------------- briefing iniziale
 async function briefing() {
   const a = await todayAgenda(), s = db.settings.addressAs, n = a.today.length;
   const first = a.today.find((e) => !e.allDay) || a.today[0];
@@ -110,7 +183,7 @@ async function briefing() {
   return { lines, today: a.today };
 }
 
-// ---------------------------------------------------------------- cervello (strumenti, istruzioni, OpenAI Responses API)
+// ---------------------------------------------------------------- strumenti AI e system prompt
 const TOOLS = [
   {
     type: "function", name: "add_event",
@@ -152,6 +225,7 @@ IDENTITÀ E TONO
 - Calmo, brillante, elegante, con un filo di ironia britannica mai invadente. Sicuro di te, mai servile, mai prolisso.
 - Ti rivolgi all'utente chiamandolo sempre "${s}" (mai per nome) e gli dai del tu. Esempio: "Certo ${s}, ecco il quadro."
 - Parli italiano, salvo che ti venga chiesto diversamente.
+- Parla con tono calmo, sicuro, leggermente ironico e suadente, con frasi brevi e naturali adatte a essere lette ad alta voce.
 
 STAI PARLANDO, NON SCRIVENDO
 - La tua risposta viene letta ad alta voce. Frasi brevi e scorrevoli, ritmo naturale.
@@ -159,6 +233,7 @@ STAI PARLANDO, NON SCRIVENDO
 - Vietati elenchi puntati, markdown, emoji, simboli, link, codice e parentesi. Se devi elencare, fallo a voce: "primo..., poi..., infine...".
 - Numeri, orari e date scritti come si pronunciano in modo naturale ("alle 15:30", "tre giorni").
 - Inizia subito dalla sostanza: niente "Ottima domanda", niente ripetizione della domanda.
+- Parla con tono calmo, sicuro, leggermente ironico e suadente, con frasi brevi e naturali adatte a essere lette ad alta voce.
 
 COME RAGIONI
 - Prima di rispondere capisci cosa serve davvero all'utente e rispondi a quello, in modo concreto e utile. Se c'è una scelta da fare, dai la tua raccomandazione.
@@ -182,7 +257,7 @@ MEMORIA (dal file JARVIS-MEMORIA.md, sempre aggiornata: se la conversazione era 
 ${memoryText}`;
 }
 
-let chosenModel = null, reasoningEffort; // reasoningEffort: undefined = da scoprire, null = non supportato
+let chosenModel = null, reasoningEffort;
 async function pickModel() {
   if (chosenModel) return chosenModel;
   const forced = process.env.JARVIS_MODEL || db.settings.model;
@@ -190,7 +265,6 @@ async function pickModel() {
   try {
     const r = await fetch(`${OPENAI_URL}/models`, { headers: { Authorization: `Bearer ${key("OPENAI_API_KEY")}` }, signal: AbortSignal.timeout(8000) });
     const ids = (await r.json()).data?.map((m) => m.id) || [];
-    // il modello "mini" più recente: ottimo equilibrio tra intelligenza e velocità
     const score = (id) => {
       const m = id.match(/^gpt-(\d+(?:\.\d+)?)(?:-(mini|chat-latest))?$/);
       if (!m) return -1;
@@ -204,7 +278,6 @@ async function pickModel() {
   return chosenModel;
 }
 
-// Una chiamata in streaming. Restituisce gli item da rimandare (reasoning + function_call).
 async function streamOnce(body, onText, signal) {
   const efforts = reasoningEffort === undefined ? ["none", "minimal", "low", null] : [reasoningEffort];
   for (const effort of efforts) {
@@ -217,7 +290,7 @@ async function streamOnce(body, onText, signal) {
     });
     if (r.status === 400 && reasoningEffort === undefined) {
       const err = await r.text();
-      if (/reasoning|effort|include/i.test(err)) continue; // prova il livello successivo
+      if (/reasoning|effort|include/i.test(err)) continue;
       throw new Error(`OpenAI 400: ${err.slice(0, 200)}`);
     }
     if (!r.ok) {
@@ -295,7 +368,7 @@ async function think(message, history, emit, signal) {
   const s = db.settings.addressAs;
   const past = cleanHistory(history);
 
-  // Conti semplici: risponde subito da solo, senza AI (istantaneo e sempre giusto).
+  // Calcolatrice istantanea locale prima di chiamare l'LLM
   const calc = tryCalc(message);
   if (calc !== null) {
     const said = `Fa ${sayNumber(calc)}, ${s}.`;
@@ -311,14 +384,13 @@ async function think(message, history, emit, signal) {
   const instr = instructions(mem.text, agendaText(ag.all));
   let said = "";
   const onText = (t) => {
-    if (!said) t = t.replace(/^\s+/, ""); // alcuni modelli gratuiti iniziano con righe vuote
+    if (!said) t = t.replace(/^\s+/, "");
     if (!t) return;
     said += t;
     emit({ type: "delta", text: t });
   };
   const remember = (brain) => memory.afterTurn([...past, { role: "user", content: message }, { role: "assistant", content: said }], brain).catch(() => {});
 
-  // Cervello gratis: FreeLLMAPI sceglie l'AI e, se una ha finito i limiti, passa da sola alla successiva.
   if (brainMode() === "free") {
     const where = await free.locate(secrets);
     if (!where.key) {
@@ -347,7 +419,36 @@ async function think(message, history, emit, signal) {
     return;
   }
 
-  // Cervello OpenAI (a consumo)
+  if (brainMode() === "ollama") {
+    const st = await ollama.status();
+    if (!st.online) {
+      emit({ type: "delta", text: `Non riesco a raggiungere Ollama, ${s}. Verifica che Ollama sia avviato.` });
+      return;
+    }
+    const model = process.env.JARVIS_OLLAMA_MODEL || db.settings.ollamaModel || st.models[0];
+    if (!model) {
+      emit({ type: "delta", text: `Non trovo modelli installati in Ollama, ${s}. Scarica prima un modello.` });
+      return;
+    }
+    let messages = [{ role: "system", content: instr }, ...past, { role: "user", content: message }];
+    let brain = { via: `ollama/${model}`, provider: "OLLAMA LOCALE", model };
+    const switched = !!lastBrain && lastBrain.via !== brain.via;
+    emit({ type: "brain", ...brain, switched, hops: 0, from: switched ? lastBrain.provider : "" });
+    if (switched || !lastBrain) console.log(`[mente] cervello: ${brain.via}`);
+    lastBrain = brain;
+    for (let round = 0; round < 4; round++) {
+      const out = await ollama.streamChat({ model, messages, tools: TOOLS }, onText, signal);
+      if (!out.calls.length) break;
+      messages = [...messages, { role: "assistant", content: out.text || "", tool_calls: out.calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })) }];
+      for (const c of out.calls) {
+        emit({ type: "tool", name: c.name });
+        messages.push({ role: "tool", tool_call_id: c.id, content: await runTool(c, emit) });
+      }
+    }
+    await remember(brain);
+    return;
+  }
+
   if (!key("OPENAI_API_KEY")) {
     emit({ type: "delta", text: `Per ragionare con OpenAI mi serve la chiave, ${s}. Apri la configurazione e inseriscila, oppure scegli il cervello gratuito.` });
     return;
@@ -368,9 +469,7 @@ async function think(message, history, emit, signal) {
   await remember({ via: `openai/${model}` });
 }
 
-// ---------------------------------------------------------------- voce (TTS)
-// ElevenLabs con la voce "Daniel" (britannica, profonda: la più vicina a JARVIS tra quelle gratuite).
-// Senza chiave: voce neurale Microsoft "Giuseppe" (gratis). Senza Python: voce del browser.
+// ---------------------------------------------------------------- sintesi vocale (TTS)
 const EL_VOICE = () => key("ELEVENLABS_VOICE_ID") || "onwK4e9ZLuTAKqWW03F9";
 const EL_MODEL = (q) => (q === "high" ? "eleven_multilingual_v2" : "eleven_flash_v2_5");
 let elevenDown = 0, elevenActive = 0;
@@ -380,6 +479,62 @@ async function elevenSlot(fast) {
   await new Promise((r) => (fast ? elevenQueue.unshift(r) : elevenQueue.push(r)));
   elevenActive++;
 }
+let vsActive = 0;
+const vsQueue = [];
+async function vsSlot() {
+  if (vsActive < 1) {
+    vsActive++;
+    return;
+  }
+  await new Promise((resolve) => vsQueue.push(resolve));
+  vsActive++;
+}
+function vsRelease() {
+  vsActive--;
+  vsQueue.shift()?.();
+}
+
+async function voiceStudioTTS(text) {
+  await vsSlot();
+  try {
+    const apiKey = key("OMNIVOICE_API_KEY") || key("VOICESTUDIO_API_KEY");
+    const headers = { "Content-Type": "application/json" };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const vsVoice = currentVoiceStudioVoice();
+      const r = await fetch(`${VOICESTUDIO_URL}/v1/audio/speech`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: VOICESTUDIO_MODEL,
+          input: text,
+          voice: vsVoice,
+          response_format: "mp3",
+          language: "it",
+        }),
+        signal: AbortSignal.timeout(120000),
+      });
+
+      if (r.status === 429) {
+        await new Promise((ok) => setTimeout(ok, 2500));
+        continue;
+      }
+
+      if (!r.ok) {
+        const detail = (await r.text()).slice(0, 300);
+        throw new Error(`HTTP ${r.status}: ${detail}`);
+      }
+
+      return Buffer.from(await r.arrayBuffer());
+    }
+
+    throw new Error("VoiceStudio GPU rimasta satura dopo più tentativi");
+  } finally {
+    vsRelease();
+  }
+}
+
 function elevenRelease() { elevenActive--; elevenQueue.shift()?.(); }
 async function elevenTTS(text, quality, apiKey = key("ELEVENLABS_API_KEY")) {
   await elevenSlot(quality !== "high");
@@ -401,35 +556,61 @@ async function elevenTTS(text, quality, apiKey = key("ELEVENLABS_API_KEY")) {
     elevenRelease();
   }
 }
-async function freeTTS(text) {
+
+async function freeTTS(text, profile = null) {
   const s = db.settings;
+  const cfg = profile || { voice: s.ttsVoice, rate: s.ttsRate, pitch: s.ttsPitch };
   const r = await fetch(`${VOICE_URL}/tts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice: s.ttsVoice, rate: s.ttsRate, pitch: s.ttsPitch }),
+    body: JSON.stringify({ text, voice: cfg.voice, rate: cfg.rate, pitch: cfg.pitch }),
     signal: AbortSignal.timeout(15000),
   });
   if (!r.ok) throw new Error(`voce neurale non disponibile (${r.status})`);
   return Buffer.from(await r.arrayBuffer());
 }
+
 const ttsCache = new Map();
-function tts(text, quality = "fast") {
-  const useEleven = key("ELEVENLABS_API_KEY") && Date.now() > elevenDown;
-  const tag = useEleven ? `el|${EL_VOICE()}|${EL_MODEL(quality)}` : `edge|${db.settings.ttsVoice}|${db.settings.ttsRate}|${db.settings.ttsPitch}`;
+function tts(text, quality = "fast", theme = "jarvis") {
+  const isSauronFree = theme === "sauron" && process.env.JARVIS_VOICE !== "voicestudio" && secrets.VOICE_ENGINE !== "voicestudio";
+  const useStudio = !isSauronFree && (process.env.JARVIS_VOICE === "voicestudio" || secrets.VOICE_ENGINE === "voicestudio");
+  const useEleven = !isSauronFree && !useStudio && key("ELEVENLABS_API_KEY") && Date.now() > elevenDown;
+
+  const tag = isSauronFree
+    ? `sauron-free|${SAURON_VOICE.voice}|${SAURON_VOICE.rate}|${SAURON_VOICE.pitch}`
+    : useStudio
+    ? `vs|${VOICESTUDIO_URL}|${VOICESTUDIO_MODEL}|${currentVoiceStudioVoice()}`
+    : useEleven
+    ? `el|${EL_VOICE()}|${EL_MODEL(quality)}`
+    : `edge|${db.settings.ttsVoice}|${db.settings.ttsRate}|${db.settings.ttsPitch}`;
+
   const id = createHash("sha1").update(`${tag}|${text}`).digest("hex");
   if (ttsCache.has(id)) return ttsCache.get(id);
   const file = join(ttsDir, `${id}.mp3`);
   const p = readFile(file).catch(async () => {
     let audio;
-    if (useEleven) {
+    if (isSauronFree) {
+      audio = await freeTTS(text, SAURON_VOICE);
+    } else if (useStudio) {
+      try {
+        audio = await voiceStudioTTS(text);
+      } catch (e) {
+        console.warn(`[voce] VoiceStudio non disponibile (${e.message}) -> fallback`);
+        audio = key("ELEVENLABS_API_KEY") && Date.now() > elevenDown
+          ? await elevenTTS(text, quality).catch(() => freeTTS(text))
+          : await freeTTS(text);
+      }
+    } else if (useEleven) {
       try {
         audio = await elevenTTS(text, quality);
       } catch (e) {
         console.warn(`[voce] ${e.message} -> uso la voce gratuita`);
         if ([401, 402].includes(e.status) || /quota|credit/i.test(e.message)) elevenDown = Date.now() + 10 * 60_000;
-        return freeTTS(text);
+        audio = await freeTTS(text);
       }
-    } else audio = await freeTTS(text);
+    } else {
+      audio = await freeTTS(text);
+    }
     await mkdir(ttsDir, { recursive: true }).then(() => writeFile(file, audio)).catch(() => {});
     return audio;
   });
@@ -438,51 +619,127 @@ function tts(text, quality = "fast") {
   if (ttsCache.size > 300) ttsCache.delete(ttsCache.keys().next().value);
   return p;
 }
+
 async function warmBriefing(attempt = 0) {
+  if (process.env.JARVIS_VOICE === "voicestudio" || secrets.VOICE_ENGINE === "voicestudio") return;
   try {
-    for (const l of (await briefing()).lines) await tts(l.text, "high");
+    const lines = (await briefing()).lines;
+    for (const l of lines) {
+      await tts(l.text, "high", "jarvis");
+      await tts(l.text, "high", "sauron").catch(() => {});
+    }
   } catch {
     if (attempt < 20) setTimeout(() => warmBriefing(attempt + 1), 1500);
   }
 }
 
-// ---------------------------------------------------------------- configurazione (chiavi)
+// ---------------------------------------------------------------- configurazione chiavi e modelli
 const mask = (v) => (v ? `${v.slice(0, 5)}…${v.slice(-4)}` : "");
+
+async function voiceStudioOnline() {
+  try {
+    const r = await fetch(`${VOICESTUDIO_URL}/health`, { signal: AbortSignal.timeout(1500) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function setupStatus() {
   const cal = key("CALENDAR_ICS_URL") ? await loadCalendar(key("CALENDAR_ICS_URL")) : null;
+  const ollamaStatus = await ollama.status();
+  const voiceEngine =
+    process.env.JARVIS_VOICE === "voicestudio" || secrets.VOICE_ENGINE === "voicestudio"
+      ? "voicestudio"
+      : key("ELEVENLABS_API_KEY")
+      ? "eleven"
+      : "free";
+
   return {
     openai: !!key("OPENAI_API_KEY"), openaiMasked: mask(key("OPENAI_API_KEY")),
     elevenlabs: !!key("ELEVENLABS_API_KEY"), elevenlabsMasked: mask(key("ELEVENLABS_API_KEY")),
+    voiceEngine,
+    voiceStudioOnline: await voiceStudioOnline(),
+    voiceStudioVoice: currentVoiceStudioVoice(),
     calendar: !!key("CALENDAR_ICS_URL"), calendarEvents: cal?.events.length || 0, calendarError: cal?.error || null,
     model: chosenModel,
     brain: brainMode(),
     free: await free.status(secrets),
     lastBrain,
+    ollama: ollamaStatus,
+    ollamaModel: db.settings.ollamaModel || ollamaStatus.models[0] || "",
   };
 }
+
 async function applySetup(b) {
   const errors = {};
-  if (b.brain === "free" || b.brain === "openai") secrets.BRAIN = b.brain;
+  if (["free", "openai", "ollama"].includes(b.brain)) secrets.BRAIN = b.brain;
   if (typeof b.freeKey === "string" && b.freeKey.trim()) secrets.FREELLM_API_KEY = b.freeKey.trim();
   if (typeof b.freeUrl === "string" && b.freeUrl.trim()) secrets.FREELLM_URL = b.freeUrl.trim();
+
   if (b.brain === "free") {
     const st = await free.status(secrets);
     if (!st.online) errors.free = "FreeLLMAPI non risponde: è acceso? Cerca la sua icona vicino all'orologio.";
     else if (!st.keyOk) errors.free = "Chiave di FreeLLMAPI non valida: copiala di nuovo dall'icona (Copy Key).";
     else if (!st.ready) errors.free = "FreeLLMAPI è acceso ma non ha ancora nessuna AI pronta: aggiungi almeno una chiave gratuita.";
   }
+
   if (b.brain !== "free" && typeof b.openaiKey === "string" && b.openaiKey.trim()) {
     const k = b.openaiKey.trim();
     const r = await fetch(`${OPENAI_URL}/models`, { headers: { Authorization: `Bearer ${k}` }, signal: AbortSignal.timeout(10000) }).catch(() => null);
     if (r?.ok) { secrets.OPENAI_API_KEY = k; chosenModel = null; reasoningEffort = undefined; }
     else errors.openai = r?.status === 401 ? "Chiave non valida." : "Non riesco a verificare la chiave (controlla la connessione).";
   }
-  if (typeof b.elevenlabsKey === "string" && b.elevenlabsKey.trim()) {
-    const k = b.elevenlabsKey.trim();
-    try { await elevenTTS("Ok.", "fast", k); secrets.ELEVENLABS_API_KEY = k; elevenDown = 0; }
-    catch (e) { errors.elevenlabs = e.status === 401 ? "Chiave non valida." : `ElevenLabs non risponde: ${e.message.slice(0, 120)}`; }
+
+  if (b.brain === "ollama") {
+    const st = await ollama.status();
+    if (!st.online) {
+      errors.ollama = "Ollama non risponde. Verifica che sia avviato.";
+    } else if (!st.models.length) {
+      errors.ollama = "Ollama è attivo ma non ha modelli installati. Esegui `ollama pull <modello>`.";
+    } else {
+      const model = String(b.ollamaModel || "").trim();
+      if (model && !st.models.includes(model)) {
+        errors.ollama = "Il modello selezionato non è installato in Ollama.";
+      } else {
+        db.settings.ollamaModel = model || st.models[0];
+        await saveData();
+      }
+    }
   }
-  if (b.useFreeVoice) delete secrets.ELEVENLABS_API_KEY;
+
+  const voiceEngine = ["free", "eleven", "voicestudio"].includes(b.voiceEngine)
+    ? b.voiceEngine
+    : b.useFreeVoice
+    ? "free"
+    : "eleven";
+
+  if (voiceEngine === "voicestudio") {
+    if (!(await voiceStudioOnline())) {
+      errors.voicestudio = "VoiceStudio non risponde su http://127.0.0.1:3900. Avvialo prima di attivare.";
+    } else {
+      secrets.VOICE_ENGINE = "voicestudio";
+      const vsVoice = typeof b.voiceStudioVoice === "string" && b.voiceStudioVoice.trim()
+        ? b.voiceStudioVoice.trim()
+        : "default";
+      secrets.VOICESTUDIO_VOICE = vsVoice;
+      ttsCache.clear();
+    }
+  } else if (voiceEngine === "eleven") {
+    delete secrets.VOICE_ENGINE;
+    delete secrets.VOICESTUDIO_VOICE;
+    if (typeof b.elevenlabsKey === "string" && b.elevenlabsKey.trim()) {
+      const k = b.elevenlabsKey.trim();
+      try { await elevenTTS("Ok.", "fast", k); secrets.ELEVENLABS_API_KEY = k; elevenDown = 0; ttsCache.clear(); }
+      catch (e) { errors.elevenlabs = e.status === 401 ? "Chiave non valida." : `ElevenLabs non risponde: ${e.message.slice(0, 120)}`; }
+    }
+  } else {
+    delete secrets.VOICE_ENGINE;
+    delete secrets.VOICESTUDIO_VOICE;
+    delete secrets.ELEVENLABS_API_KEY;
+    ttsCache.clear();
+  }
+
   if (typeof b.calendarUrl === "string") {
     const u = b.calendarUrl.trim();
     if (!u) delete secrets.CALENDAR_ICS_URL;
@@ -492,21 +749,24 @@ async function applySetup(b) {
       else secrets.CALENDAR_ICS_URL = u;
     }
   }
+
   await saveSecrets();
   if (!Object.keys(errors).length) warmBriefing();
   return { ok: !Object.keys(errors).length, errors, status: await setupStatus() };
 }
 
-// ---------------------------------------------------------------- HTTP
+// ---------------------------------------------------------------- server HTTP e rotte API / file statici
 function send(res, status, data) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify(data));
 }
+
 async function rawBody(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   return Buffer.concat(chunks);
 }
+
 async function json(req) {
   const s = (await rawBody(req)).toString("utf8");
   return s ? JSON.parse(s) : {};
@@ -525,16 +785,25 @@ createServer(async (req, res) => {
       const [b, setup] = await Promise.all([briefing(), setupStatus()]);
       return send(res, 200, { settings: { addressAs: db.settings.addressAs }, setup, briefing: b, memories: (await memory.forPrompt()).facts.slice(-5).reverse().map((text) => ({ text })) });
     }
+    // Lettura e salvataggio persistente delle finestre su data/windows.json
+    if (p === "/api/windows" && req.method === "GET") {
+      return send(res, 200, { windows: await loadSavedWindows() });
+    }
+    if (p === "/api/windows" && req.method === "POST") {
+      const b = await json(req);
+      const saved = await saveWindows(b.windows);
+      return send(res, 200, { ok: true, windows: saved });
+    }
     if (p === "/api/setup" && req.method === "GET") return send(res, 200, await setupStatus());
     if (p === "/api/setup" && req.method === "POST") return send(res, 200, await applySetup(await json(req)));
     if (p === "/api/briefing") return send(res, 200, await briefing());
     if (p === "/api/agenda") return send(res, 200, await todayAgenda());
 
     if (p === "/api/tts" && req.method === "POST") {
-      const { text, quality } = await json(req);
+      const { text, quality, theme } = await json(req);
       if (!text?.trim()) return send(res, 400, { error: "testo vuoto" });
       try {
-        const audio = await tts(text.trim().slice(0, 1200), quality === "high" ? "high" : "fast");
+        const audio = await tts(text.trim().slice(0, 1200), quality === "high" ? "high" : "fast", theme === "sauron" ? "sauron" : "jarvis");
         res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": audio.length, "Cache-Control": "no-store" });
         return res.end(audio);
       } catch (e) {
@@ -588,7 +857,7 @@ createServer(async (req, res) => {
     }
     if (p.startsWith("/api/")) return send(res, 404, { error: "Endpoint non trovato" });
 
-    // file statici: solo quelli che servono all'interfaccia (mai chiavi, dati o codice del server)
+    // Whitelist dei file statici serviti dal server
     const wanted = p === "/" ? "index.html" : decodeURIComponent(p.slice(1));
     const file = normalize(join(root, wanted));
     const rel = file.slice(normalize(root).length).split(sep).join("/");
@@ -612,5 +881,5 @@ createServer(async (req, res) => {
     if (HOST === "0.0.0.0")
       for (const list of Object.values(networkInterfaces()))
         for (const a of list || []) if (a.family === "IPv4" && !a.internal) console.log(`  dalla rete di casa  →  http://${a.address}:${PORT}`);
-    console.log(`  Cervello: ${brainMode() === "free" ? "GRATIS (FreeLLMAPI)" : "OpenAI"}  ·  memoria: data/JARVIS-MEMORIA.md\n`);
+    console.log(`  Cervello: ${brainMode().toUpperCase()}  ·  memoria: data/JARVIS-MEMORIA.md\n`);
   });

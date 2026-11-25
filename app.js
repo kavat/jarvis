@@ -1,6 +1,20 @@
+// ============================================================================
+// app.js — Orchestratore principale dell'interfaccia J.A.R.V.I.S. / Sauron
+// ============================================================================
+// Flusso generale:
+// 1. Inizializza scena 3D, finestre olografiche, hand tracking, voce (Mouth),
+//    ascolto (Ears) e musica di sottofondo.
+// 2. Ripristina subito le finestre da localStorage e poi le riallinea con il server
+//    in boot(), così sopravvivono anche a svuotamento cache/dati browser.
+// 3. Smista i comandi in handleIntent() con priorità locale (standby, comandi mani/finestre,
+//    frasi preimpostate) prima di inoltrare ad askMind() (/api/chat/stream).
+// ============================================================================
+
 import { createScene } from "./scene.js";
 import { Mouth, Ears, Music, sfx, audioCtx } from "./audio.js";
 import { CONFIG, matchPhrase, linesFor, staticLines } from "./phrases.js";
+import { HandTracker } from "./hand.js";
+import { HoloWindowManager } from "./window.js";
 
 const $ = (s) => document.querySelector(s);
 const body = document.body;
@@ -24,15 +38,42 @@ let mode = "boot",
   recMode = false; // modalità registrazione: risponde solo se senti "Jarvis", non va mai in standby
 const music = new Music(CONFIG.music);
 
+// Pattern regex per comandi vocali/testuali (puoi aggiungerne o modificarli qui)
 const WAKE = /\b(jarvis|giarvis|jarvi|iarvis|jervis|gervis|darvis|charvis|javis|jar vis|giarvi)\b/i;
 const STOP = /\b(stop|basta|fermati|zitto|silenzio|aspetta|jarvis|giarvis)\b/i;
 const STANDBY = /\b(grazie jarvis|a dopo|vai in standby|standby|riposati|spegniti|buonanotte|disattivati)\b/i;
 const SHORT_OK = /^(sì|si|no|stop|grazie|ok|okay|conferma|confermo|annulla|procedi|esatto|certo|perfetto|basta|continua)$/i;
+const OPEN_WIN_CMD = /^(?:apri|crea|mostra|nuova)\s+(?:una\s+)?(?:finestra|scheda|pannello)(?:\s+(?:di|per|su|con))?\s*(.*)$/i;
+const CLOSE_WIN_CMD = /^(?:chiudi)\s+(?:tutte\s+le\s+|le\s+)?(?:finestre|schede|pannelli)$/i;
+const HAND_ON_CMD = /^(?:attiva|accendi)\s+(?:le\s+)?(?:mani|webcam|telecamera|hand\s*tracking)$/i;
+const HAND_OFF_CMD = /^(?:disattiva|spegni)\s+(?:le\s+)?(?:mani|webcam|telecamera|hand\s*tracking)$/i;
 
-// ---------------------------------------------------------------- scena + audio
+// ---------------------------------------------------------------- scena + finestre olografiche + mani
 const scene = createScene($("#gl"), $("#labels"));
 scene.setMode("boot");
 
+// Gestore finestre: feedback sonoro leggero e collegamento con la modalità scala del cursore mano
+const windows = new HoloWindowManager({
+  onSound: (kind) => {
+    if (kind === "grab" || kind === "open") sfx.tick();
+    else if (kind === "drop" || kind === "close") sfx.listen();
+  },
+  onScalingChange: (enabled) => hands.setScalingMode(enabled),
+});
+
+// Tracker mani: inoltra movimento, apertura/chiusura dita e inizio/fine pinch a HoloWindowManager
+const hands = new HandTracker({
+  onMove: (pt) => windows.handleHandMove(pt),
+  onSpreadChange: (pt) => windows.handleHandSpreadChange(pt),
+  onPinchStart: (pt) => {
+    const hit = windows.handleHandPinchStart(pt);
+    if (hit) scene.burstSynapses(20);
+  },
+  onPinchEnd: () => windows.handleHandPinchEnd(),
+  onState: (msg) => debug("debugError", msg),
+});
+
+// Sintesi vocale e sincronizzazione sottotitoli / scena / musica
 const mouth = new Mouth({
   onLevel: (v) => scene.setLevel(v),
   onSentence: (text, dur, meta) => {
@@ -58,6 +99,7 @@ const mouth = new Mouth({
   },
 });
 
+// Ascolto microfono (STT browser o Whisper) con anti-eco durante la risposta vocale
 const ears = new Ears({
   onFinal: handleFinal,
   onInterim: (text, { echo }) => {
@@ -73,7 +115,7 @@ const ears = new Ears({
   onError: (e) => { console.warn(e); debug("debugError", e); },
 });
 
-// ---------------------------------------------------------------- stato
+// ---------------------------------------------------------------- stato operativo
 const STATUS = {
   boot: "INIZIALIZZAZIONE",
   sleep: "IN ATTESA · DÌ «CIAO JARVIS»",
@@ -84,6 +126,7 @@ const STATUS = {
   speak: "RISPOSTA",
   paused: "MICROFONO IN PAUSA",
 };
+
 function setMode(m) {
   mode = m;
   body.dataset.mode = m;
@@ -92,7 +135,6 @@ function setMode(m) {
   $("#statusText").textContent = (m === "listen" && recMode ? STATUS.listenRec : STATUS[m]) || m.toUpperCase();
   debug("debugState", m.toUpperCase());
   if (m === "listen") lastActivity = performance.now();
-  // musica: forte al risveglio, poi sempre in sottofondo (più bassa dopo il briefing); si ferma solo in pausa
   const C = CONFIG.music, bed = briefingDone ? C.bedAfter : C.bed, duck = briefingDone ? C.duckAfter : C.duck;
   if (m === "wake") {
     musicOn = true;
@@ -111,7 +153,7 @@ function debug(id, value) {
   if (el) el.textContent = value;
 }
 
-// ---------------------------------------------------------------- HUD
+// ---------------------------------------------------------------- HUD e visualizzazioni
 function showCaption(text, dur) {
   const el = $("#says");
   el.innerHTML = "";
@@ -124,6 +166,7 @@ function showCaption(text, dur) {
     el.appendChild(s);
   });
 }
+
 function countUp(el, target, duration, suffix = "") {
   const t0 = performance.now();
   let lastTick = 0;
@@ -136,6 +179,7 @@ function countUp(el, target, duration, suffix = "") {
   };
   requestAnimationFrame(frame);
 }
+
 function revealStat(stat, dur) {
   let card = document.querySelector(`.stat[data-id="${stat.id}"]`);
   if (!card) {
@@ -154,6 +198,7 @@ function revealStat(stat, dur) {
   requestAnimationFrame(() => (card.querySelector(".bar i").style.transform = `scaleX(${stat.suffix === "%" ? stat.value / 100 : 1})`));
   scene.burstSynapses(18);
 }
+
 function renderAgenda() {
   const today = state.briefing.today || [];
   const now = new Date(), hm = now.getHours() * 60 + now.getMinutes();
@@ -171,6 +216,7 @@ function renderAgenda() {
     $("#agenda").appendChild(li);
   });
 }
+
 // ---------------------------------------------------------------- frasi preimpostate
 function phraseContext() {
   const d = new Date();
@@ -181,6 +227,7 @@ function phraseContext() {
     time: `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`,
   };
 }
+
 async function runPhrase(phrase, text) {
   const lines = linesFor(phrase, phraseContext());
   setMode("think");
@@ -188,7 +235,7 @@ async function runPhrase(phrase, text) {
   scene.burstSynapses(45);
   $("#thinkLabel").textContent = "ELABORAZIONE";
   const audio = await Promise.all([Promise.all(lines.map((l) => mouth.fetchAudio(l.text))), new Promise((r) => setTimeout(r, 650))]);
-  if (mode !== "think") return; // interrotto
+  if (mode !== "think") return;
   history.push({ role: "user", content: text }, { role: "assistant", content: lines.map((l) => l.text).join(" ") });
   history = history.slice(-12);
   lines.forEach((l, i) => { if (i === 0) setMode("speak"); mouth.say(l.text, l, audio[0][i]); });
@@ -198,6 +245,7 @@ function revealAgenda() {
   renderAgenda();
   body.classList.add("show-agenda");
 }
+
 function setLabels() {
   const today = state.briefing.today || [];
   const items = [
@@ -208,6 +256,7 @@ function setLabels() {
   ];
   scene.setLabels(items);
 }
+
 setInterval(() => {
   const d = new Date();
   $("#clock").textContent = d.toLocaleTimeString("it-IT");
@@ -219,11 +268,12 @@ setInterval(() => {
   if (!recMode && mode === "listen" && performance.now() - lastActivity > 45000 && !mouth.busy) goSleep();
 }, 100);
 
-// ---------------------------------------------------------------- voce
+// ---------------------------------------------------------------- voce e interruzione
 function speak(text, meta = {}) {
   if (mode !== "speak" && mode !== "wake") setMode("speak");
   mouth.say(text, meta);
 }
+
 function interrupt() {
   streamAbort?.abort();
   streamAbort = null;
@@ -259,7 +309,9 @@ async function wake(rest = "") {
   setTimeout(() => lines.forEach((l, i) => mouth.say(l.text, l, audio[i] || null)), 1100);
   if (question.split(/\s+/).length >= 3) pendingQuestion = question;
 }
+
 let pendingQuestion = null;
+
 function goSleep() {
   streamAbort?.abort();
   mouth.stop();
@@ -269,12 +321,14 @@ function goSleep() {
   $("#you").textContent = "";
   sfx.sleep();
 }
+
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
-// ---------------------------------------------------------------- input vocale
+// ---------------------------------------------------------------- validazione e smistamento input
 function normalize(t) {
   return t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 }
+
 function looksLikeEcho(text) {
   const heard = new Set(normalize(text).split(" ").filter((w) => w.length > 2));
   const spoken = new Set(normalize(lastSpoken).split(" "));
@@ -283,6 +337,7 @@ function looksLikeEcho(text) {
   heard.forEach((w) => spoken.has(w) && common++);
   return common / heard.size > 0.5;
 }
+
 function handleFinal(raw, info = {}) {
   const text = raw.trim();
   if (!text) return;
@@ -297,11 +352,9 @@ function handleFinal(raw, info = {}) {
   if (mode === "paused" || mode === "boot") return;
   if (info.engine === "tastiera" && mode !== "listen") { interrupt(); return process(text); }
   if (info.echo || mode === "think" || mode === "speak" || mode === "wake") {
-    // barge-in: solo comandi espliciti e che non siano l'eco della voce di JARVIS
     if (STOP.test(text) && !looksLikeEcho(text)) interrupt();
     return;
   }
-  // mode === "listen"
   if (recMode && !WAKE.test(text)) return debug("debugError", `modalità registrazione, ignorato: "${text}"`);
   const key = normalize(text);
   if (key === lastHandled.text && Date.now() - lastHandled.at < 4000) return;
@@ -322,17 +375,57 @@ async function process(text) {
     return speak(`Si è verificato un problema tecnico, ${state.settings.addressAs}. Puoi ripetere?`);
   }
 }
+
+// Priorità locale: 1) standby, 2) comandi mani, 3) comandi finestre, 4) frasi preimpostate, 5) AI sul server
 async function handleIntent(text) {
   lastActivity = performance.now();
-  const phrase = matchPhrase(text);
-  if (STANDBY.test(text)) {
+  const cleanCmd = text.replace(/[.!?]+$/g, "").trim();
+
+  if (STANDBY.test(cleanCmd)) {
     sleepAfterSpeech = true;
     return speak(`A presto, ${state.settings.addressAs}. Resto in ascolto.`);
   }
+
+  if (HAND_ON_CMD.test(cleanCmd)) {
+    const ok = await hands.start();
+    return speak(ok ? `Riconoscimento gestuale attivo, ${state.settings.addressAs}. Avvicina pollice e indice per afferrare le finestre.` : `Non riesco ad accedere alla webcam, ${state.settings.addressAs}.`);
+  }
+
+  if (HAND_OFF_CMD.test(cleanCmd)) {
+    hands.stop();
+    return speak(`Tracciamento mani disattivato, ${state.settings.addressAs}.`);
+  }
+
+  if (CLOSE_WIN_CMD.test(cleanCmd)) {
+    windows.closeAll();
+    return speak(`Finestre chiuse, ${state.settings.addressAs}.`);
+  }
+
+  const openMatch = cleanCmd.match(OPEN_WIN_CMD);
+  if (openMatch) {
+    const subject = (openMatch[1] || "").trim();
+    const isNotes = /appunt|not[ae]/i.test(subject);
+    const title = subject ? subject.toUpperCase() : "SCHEDA OLOGRAFICA";
+    const agendaSummary = (state.briefing.today || []).length
+      ? state.briefing.today.slice(0, 4).map((e) => `${e.time || "Giorno"} · ${e.title}`).join("\n")
+      : "Nessun impegno immediato in agenda.";
+    windows.create({
+      tag: isNotes ? "BLOCCO NOTE" : "INTERFACCIA SPAZIALE",
+      title,
+      editable: isNotes,
+      content: isNotes ? "" : `Stato: operativo\nOra locale: ${new Date().toLocaleTimeString("it-IT")}\n\n${agendaSummary}`,
+    });
+    if (!hands.active) hands.start();
+    scene.burstSynapses(35);
+    return speak(`Finestra ${subject || "olografica"} aperta, ${state.settings.addressAs}. Puoi spostarla con un pinch davanti alla camera.`);
+  }
+
+  const phrase = matchPhrase(text);
   if (phrase) return runPhrase(phrase, text);
   return askMind(text);
 }
 
+// ---------------------------------------------------------------- conversazione in streaming con /api/chat/stream
 async function askMind(text) {
   setMode("think");
   sfx.think();
@@ -349,7 +442,7 @@ async function askMind(text) {
       const m = buffer.match(/^[\s\S]*?[.!?…;](?=\s|$)/);
       if (!m) break;
       let s = m[0];
-      if (s.trim().length < 20) {
+      if (s.trim().length < 8) {
         const m2 = buffer.slice(s.length).match(/^[\s\S]*?[.!?…;](?=\s|$)/);
         if (!m2) break;
         s += m2[0];
@@ -401,7 +494,6 @@ async function askMind(text) {
         } else if (ev.type === "agenda") {
           state.briefing.today = ev.today;
           revealAgenda();
-          // aggiorna le card del briefing, se già visibili
           for (const [id, value] of [["agenda", ev.today.length], ["week", ev.week]]) {
             const b = document.querySelector(`.stat[data-id="${id}"] b`);
             if (b) countUp(b, value, 900);
@@ -436,16 +528,22 @@ async function askMind(text) {
   }
 }
 
-// ---------------------------------------------------------------- API + avvio
+// ---------------------------------------------------------------- API + avvio + ripristino finestre
 async function api(path, o = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...o });
   if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || "Errore");
   return r.json();
 }
+
 async function boot() {
+  // 1) Ripristino istantaneo da localStorage
+  windows.restoreFromLocal({ silent: true });
   try {
     state = await api("/api/bootstrap");
+    applyTheme(localStorage.getItem("jarvis_theme") || "jarvis");
     refreshSetupBadge();
+    // 2) Riallineamento con il file persistente sul server (data/windows.json)
+    await windows.restore({ silent: true });
     if (!brainReady()) openSetup();
   } catch (e) {
     debug("debugError", "server non raggiungibile");
@@ -453,12 +551,15 @@ async function boot() {
   renderAgenda();
   fetch("/api/voice/health").then((r) => r.json()).then((h) => debug("debugVoice", h.elevenlabs ? "ELEVENLABS" : h.tts ? `NEURALE GRATUITA${h.whisper ? " + WHISPER" : ""}` : "BROWSER")).catch(() => {});
 }
+
 async function start() {
   $("#gate").classList.add("hide");
   await audioCtx.resume();
   if (!document.fullscreenElement && !new URLSearchParams(location.search).has("nofs")) document.documentElement.requestFullscreen?.().catch(() => {});
   briefingAudio = mouth.preload((state.briefing.lines || []).map((l) => l.text));
-  briefingAudio.then(() => mouth.preload(staticLines())); // frasi preimpostate pronte in anticipo
+  if (state.setup?.voiceEngine !== "voicestudio") {
+    briefingAudio.then(() => mouth.preload(staticLines()));
+  }
   try {
     await ears.start();
     debug("debugMic", ears.micLabel);
@@ -471,7 +572,7 @@ async function start() {
 }
 $("#gate").addEventListener("click", () => (brainReady() ? start() : openSetup()));
 
-// ---------------------------------------------------------------- controlli (nascosti durante la registrazione)
+// ---------------------------------------------------------------- controlli tastiera e HUD
 let hideTimer;
 addEventListener("pointermove", () => {
   body.classList.add("show-controls");
@@ -483,17 +584,28 @@ $("#pauseBtn").addEventListener("click", () => {
   else { interrupt(); ears.pause(); setMode("paused"); $("#pauseBtn span").textContent = "RIPRENDI"; }
 });
 $("#fsBtn").addEventListener("click", () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()));
+
 addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || body.classList.contains("show-setup")) return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || body.classList.contains("show-setup")) return;
   const k = e.key.toLowerCase();
   if (k === "d") $("#debug").classList.toggle("show");
   if (k === "j") { recMode = !recMode; sfx.tick(); setMode(mode); debug("debugError", recMode ? "MODALITÀ REGISTRAZIONE ON" : "MODALITÀ REGISTRAZIONE OFF"); }
+  if (k === "h") { hands.toggle(); }
+  if (k === "n") {
+    windows.create({
+      tag: "MODULO SPAZIALE",
+      title: `FINESTRA #${windows.windows.size + 1}`,
+      content: "Trascinami con un pinch di pollice e indice davanti alla webcam (premi H per attivare/disattivare la camera).",
+    });
+    if (!hands.active) hands.start();
+  }
   if (k === "f") $("#fsBtn").click();
-  if (k === "w" && mode === "sleep") wake("");                 // risveglio manuale (per i ciak)
-  if (k === "r") { greeted = false; briefingDone = false; musicOn = false; music.stop(1); history = []; $("#stats").innerHTML = ""; goSleep(); } // reset completo della scena
+  if (k === "w" && mode === "sleep") wake("");
+  if (k === "r") { greeted = false; briefingDone = false; musicOn = false; music.stop(1); history = []; $("#stats").innerHTML = ""; goSleep(); }
   if (k === "t") { e.preventDefault(); $("#typeBox").classList.toggle("show"); $("#typeBox input").focus(); }
   if (k === "escape") $("#typeBox").classList.remove("show");
 });
+
 $("#typeBox").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("#typeBox input").value.trim();
@@ -503,33 +615,101 @@ $("#typeBox").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- configurazione guidata
-const brainReady = (st = state.setup) => (st.brain === "free" ? !!(st.free?.keyOk && st.free?.ready) : !!st.openai);
-function refreshSetupBadge() {
-  const st = state.setup;
-  $("#aiDot").classList.toggle("connected", brainReady());
-  debug("debugMind", !brainReady() ? "NON CONFIGURATA" : st.brain === "free" ? `GRATIS · ${st.free.ready} MODELLI PRONTI` : (st.model || "OPENAI").toUpperCase());
-  if (st.brain === "free" && st.lastBrain) showBrain(st.lastBrain, false);
-  if (st.brain !== "free") $("#brainChip").hidden = true;
+const brainReady = (st = state.setup) => {
+  if (!st) return false;
+  if (st.brain === "free") return !!(st.free?.keyOk && st.free?.ready);
+  if (st.brain === "ollama") return !!(st.ollama?.online && st.ollama?.models?.length);
+  return !!st.openai;
+};
+
+function renderOllamaSelect(ollamaInfo, selectedModel = "") {
+  const select = $("#ollamaModel");
+  if (!select) return;
+  const models = ollamaInfo?.models || [];
+  select.innerHTML = "";
+
+  if (!ollamaInfo?.online) {
+    setState("ollamaState", "Ollama non raggiungibile. Avvialo in locale per caricare i modelli.", "err");
+    select.innerHTML = `<option value="">Nessun modello disponibile</option>`;
+    select.disabled = true;
+    return;
+  }
+
+  if (!models.length) {
+    setState("ollamaState", "Ollama è attivo, ma non ci sono modelli installati.", "err");
+    select.innerHTML = `<option value="">Nessun modello installato</option>`;
+    select.disabled = true;
+    return;
+  }
+
+  const chosen = models.includes(selectedModel) ? selectedModel : models[0];
+  models.forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m;
+    opt.textContent = m;
+    if (m === chosen) opt.selected = true;
+    select.appendChild(opt);
+  });
+  select.disabled = false;
+  setState("ollamaState", `Collegato · ${models.length} ${models.length === 1 ? "modello disponibile" : "modelli disponibili"}`, "ok");
 }
-// Mostra quale AI sta rispondendo; se è cambiata, lo fa vedere.
+
+async function refreshOllamaOptions(preferredModel = "") {
+  const st = state.setup || {};
+  renderOllamaSelect(st.ollama, preferredModel || st.ollamaModel || $("#ollamaModel")?.value || "");
+  try {
+    const fresh = await api("/api/setup");
+    state.setup = fresh;
+    renderOllamaSelect(fresh.ollama, preferredModel || fresh.ollamaModel || $("#ollamaModel")?.value || "");
+  } catch {
+    renderOllamaSelect({ online: false, models: [] }, "");
+  }
+}
+
+function refreshSetupBadge() {
+  const st = state.setup || {};
+  $("#aiDot").classList.toggle("connected", brainReady(st));
+
+  if (!brainReady(st)) {
+    debug("debugMind", "NON CONFIGURATA");
+    $("#brainChip").hidden = true;
+    return;
+  }
+
+  if (st.brain === "free") {
+    debug("debugMind", `GRATIS · ${st.free.ready} MODELLI PRONTI`);
+    $("#brainChip").hidden = true;
+  } else if (st.brain === "ollama") {
+    const activeModel = st.ollamaModel || st.ollama?.models?.[0] || "OLLAMA";
+    debug("debugMind", `OLLAMA · ${activeModel.toUpperCase()}`);
+    showBrain({ provider: "OLLAMA LOCALE", model: activeModel, via: `ollama/${activeModel}` }, false);
+  } else {
+    debug("debugMind", (st.model || "OPENAI").toUpperCase());
+    $("#brainChip").hidden = true;
+  }
+}
+
 function showBrain(b, switched) {
   const chip = $("#brainChip");
   chip.hidden = false;
   const model = String(b.model || "").split("/").pop().replace(/:free$/i, "").replace(/-instruct.*$/i, "").slice(0, 24).toUpperCase();
   $("#brainName").textContent = [b.provider || "AUTO", model].filter(Boolean).join(" · ");
   chip.title = b.via || "";
-  debug("debugMind", `GRATIS · ${b.via}`);
+  if (b.via) debug("debugMind", b.via.toUpperCase());
   if (switched) {
     chip.classList.remove("flash");
     void chip.offsetWidth;
     chip.classList.add("flash");
   }
 }
+
 function setState(id, text, kind = "") {
   const el = document.getElementById(id);
+  if (!el) return;
   el.textContent = text;
   el.className = `state ${kind}`;
 }
+
 function freeStateText(f) {
   if (!f) return ["", ""];
   if (f.keyOk && f.ready) return [`Collegato${f.source === "app" ? " in automatico" : ""} · ${f.ready} intelligenze gratuite pronte`, "ok"];
@@ -537,15 +717,48 @@ function freeStateText(f) {
   if (f.online) return ["FreeLLMAPI è acceso ma la chiave non va: usa «Non si collega da solo?».", "err"];
   return ["FreeLLMAPI non è ancora acceso o installato: fai il passaggio 1.", ""];
 }
+
 function setBrainChoice(v) {
-  document.querySelector(`input[name=brain][value=${v}]`).checked = true;
+  const radio = document.querySelector(`input[name=brain][value=${v}]`);
+  if (radio) radio.checked = true;
+
   $("#setup").classList.toggle("openai", v === "openai");
+  $("#setup").classList.toggle("ollama", v === "ollama");
+
+  const freeBox = $("#freeBox");
+  const openaiBox = $("#openaiBox");
+  const ollamaBox = $("#ollamaBox");
+
+  if (freeBox) freeBox.hidden = v !== "free";
+  if (openaiBox) openaiBox.hidden = v !== "openai";
+  if (ollamaBox) {
+    ollamaBox.hidden = v !== "ollama";
+    if (v === "ollama") refreshOllamaOptions(state.setup?.ollamaModel || "");
+  }
 }
+
+function setVoiceChoice(v) {
+  const radio = document.querySelector(`input[name=voice][value=${v}]`);
+  if (radio) radio.checked = true;
+  $("#setup").classList.toggle("eleven", v === "eleven");
+  $("#setup").classList.toggle("voicestudio", v === "voicestudio");
+}
+
+function applyTheme(theme) {
+  const t = theme === "sauron" ? "sauron" : "jarvis";
+  body.dataset.theme = t;
+  localStorage.setItem("jarvis_theme", t);
+  window.__jarvisTheme = () => t;
+  scene.setTheme?.(t);
+}
+window.__jarvisTheme = () => body.dataset.theme || localStorage.getItem("jarvis_theme") || "jarvis";
+
 function openSetup() {
-  const st = state.setup;
+  const st = state.setup || {};
+  const currentBrain = ["free", "openai", "ollama"].includes(st.brain) ? st.brain : "free";
   body.classList.add("show-setup");
   $("#openaiKey").value = $("#elevenKey").value = $("#calendarUrl").value = $("#freeKey").value = "";
-  setBrainChoice(st.brain === "openai" ? "openai" : "free");
+  setBrainChoice(currentBrain);
   setState("freeState", ...freeStateText(st.free));
   if (st.free?.dashboard) $("#freeDash").href = st.free.dashboard;
   $("#openaiKey").placeholder = st.openai ? `salvata: ${st.openaiMasked} (lascia vuoto per tenerla)` : "sk-...";
@@ -554,36 +767,62 @@ function openSetup() {
   setState("openaiState", st.openai ? "Collegata" : "", st.openai ? "ok" : "");
   setState("elevenState", st.elevenlabs ? "Voce ElevenLabs attiva" : "", st.elevenlabs ? "ok" : "");
   setState("calendarState", st.calendar ? (st.calendarError ? `Errore: ${st.calendarError}` : `Collegato · ${st.calendarEvents} eventi letti`) : "", st.calendar ? (st.calendarError ? "err" : "ok") : "");
-  document.querySelector(`input[name=voice][value=${st.elevenlabs ? "eleven" : "free"}]`).checked = true;
-  $("#setup").classList.toggle("eleven", !!st.elevenlabs);
   $("#setupClose").style.display = brainReady(st) ? "" : "none";
   $("#setupError").textContent = "";
-  if (st.brain === "openai" && !st.openai) setTimeout(() => $("#openaiKey").focus(), 50);
+  if (currentBrain === "openai" && !st.openai) setTimeout(() => $("#openaiKey").focus(), 50);
+  const currentVoice = st.voiceEngine || (st.elevenlabs ? "eleven" : "free");
+  setVoiceChoice(currentVoice);
+  if ($("#voiceStudioVoice")) {
+    $("#voiceStudioVoice").value = st.voiceStudioVoice && st.voiceStudioVoice !== "default" ? st.voiceStudioVoice : "";
+  }
+  const savedTheme = localStorage.getItem("jarvis_theme") || "jarvis";
+  const themeRadio = document.querySelector(`input[name=theme][value=${savedTheme}]`);
+  if (themeRadio) themeRadio.checked = true;
+  setState(
+    "voiceStudioState",
+    st.voiceStudioOnline ? "VoiceStudio attivo su porta 3900" : "VoiceStudio non raggiungibile (porta 3900)",
+    st.voiceStudioOnline ? "ok" : ""
+  );
 }
+
 const closeSetup = () => body.classList.remove("show-setup");
-document.querySelectorAll("input[name=voice]").forEach((r) => r.addEventListener("change", () => $("#setup").classList.toggle("eleven", r.value === "eleven" && r.checked)));
+document.querySelectorAll("input[name=voice]").forEach((r) =>
+  r.addEventListener("change", () => r.checked && setVoiceChoice(r.value))
+);
 document.querySelectorAll("input[name=brain]").forEach((r) => r.addEventListener("change", () => r.checked && setBrainChoice(r.value)));
-// mentre la configurazione è aperta, ricontrolla FreeLLMAPI ogni pochi secondi (così si vede quando è pronto)
+
 setInterval(async () => {
-  if (!body.classList.contains("show-setup") || document.querySelector("input[name=brain]:checked")?.value !== "free") return;
-  try { state.setup = await api("/api/setup"); setState("freeState", ...freeStateText(state.setup.free)); } catch {}
+  if (!body.classList.contains("show-setup")) return;
+  const selected = document.querySelector("input[name=brain]:checked")?.value;
+  if (selected !== "free" && selected !== "ollama") return;
+  try {
+    state.setup = await api("/api/setup");
+    if (selected === "free") setState("freeState", ...freeStateText(state.setup.free));
+    if (selected === "ollama") renderOllamaSelect(state.setup.ollama, $("#ollamaModel")?.value || state.setup.ollamaModel || "");
+  } catch {}
 }, 4000);
+
 $("#setupClose").addEventListener("click", closeSetup);
 $("#setupBtn").addEventListener("click", () => openSetup());
 $("#setupForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const eleven = document.querySelector("input[name=voice]:checked").value === "eleven";
+  const voiceEngine = document.querySelector("input[name=voice]:checked").value;
   const brain = document.querySelector("input[name=brain]:checked").value;
   const payload = {
     brain,
     freeKey: $("#freeKey").value.trim(),
+    ollamaModel: $("#ollamaModel")?.value || "",
     openaiKey: $("#openaiKey").value.trim(),
-    elevenlabsKey: eleven ? $("#elevenKey").value.trim() : "",
-    useFreeVoice: !eleven,
+    voiceEngine,
+    voiceStudioVoice: $("#voiceStudioVoice")?.value.trim() || "default",
+    elevenlabsKey: voiceEngine === "eleven" ? $("#elevenKey").value.trim() : "",
+    useFreeVoice: voiceEngine === "free",
     ...($("#calendarUrl").value.trim() ? { calendarUrl: $("#calendarUrl").value.trim() } : {}),
   };
-  if (brain === "openai" && !state.setup.openai && !payload.openaiKey) return ($("#setupError").textContent = "Inserisci la chiave OpenAI, oppure scegli il cervello gratuito.");
-  if (eleven && !state.setup.elevenlabs && !payload.elevenlabsKey) return ($("#setupError").textContent = "Inserisci la chiave ElevenLabs oppure scegli la voce gratuita.");
+  if (brain === "openai" && !state.setup.openai && !payload.openaiKey) return ($("#setupError").textContent = "Inserisci la chiave OpenAI, oppure scegli il cervello gratuito o Ollama.");
+  if (brain === "ollama" && !payload.ollamaModel) return ($("#setupError").textContent = "Seleziona un modello Ollama installato prima di attivare.");
+  if (voiceEngine === "eleven" && !state.setup.elevenlabs && !payload.elevenlabsKey) return ($("#setupError").textContent = "Inserisci la chiave ElevenLabs oppure scegli un'altra voce.");
+
   $("#setupSave").disabled = true;
   $("#setupSave").textContent = "VERIFICA IN CORSO…";
   $("#setupError").textContent = "";
@@ -591,14 +830,17 @@ $("#setupForm").addEventListener("submit", async (e) => {
     const r = await api("/api/setup", { method: "POST", body: JSON.stringify(payload) });
     if (r.errors.openai) setState("openaiState", r.errors.openai, "err");
     if (r.errors.free) setState("freeState", r.errors.free, "err");
+    if (r.errors.ollama) setState("ollamaState", r.errors.ollama, "err");
     if (r.errors.elevenlabs) setState("elevenState", r.errors.elevenlabs, "err");
+    if (r.errors.voicestudio) setState("voiceStudioState", r.errors.voicestudio, "err");
     if (r.errors.calendar) setState("calendarState", r.errors.calendar, "err");
     state.setup = r.status;
-    if (!r.ok) return ($("#setupError").textContent = "Controlla i campi evidenziati.");
+    if (!r.ok) return ($("#setupError").textContent = r.errors.voicestudio || "Controlla i campi evidenziati.");
     state = { ...state, ...(await api("/api/bootstrap")) };
-    mouth.cache = new Map(); // la voce potrebbe essere cambiata
+    mouth.cache = new Map();
     refreshSetupBadge();
     renderAgenda();
+    applyTheme(document.querySelector("input[name=theme]:checked")?.value || "jarvis");
     closeSetup();
   } catch (err) {
     $("#setupError").textContent = `Errore: ${err.message}`;
@@ -608,7 +850,6 @@ $("#setupForm").addEventListener("submit", async (e) => {
   }
 });
 
-// domanda detta insieme al "Ciao Jarvis": risposta dopo il briefing
 setInterval(() => {
   if (pendingQuestion && mode === "listen") { const q = pendingQuestion; pendingQuestion = null; process(q); }
 }, 300);

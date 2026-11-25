@@ -221,3 +221,45 @@ details a { color: #fff; }
 #brainChip b { font-weight: 500; color: #fff; letter-spacing: 0.22em; transition: color 0.3s; }
 #brainChip.flash b { animation: brainFlash 1.6s ease-out; }
 @keyframes brainFlash { 0%, 30% { color: #7df9ff; text-shadow: 0 0 14px #7df9ff; } 100% { color: #fff; text-shadow: none; } }
+#setup:not(.voicestudio) .voiceStudioBox { display: none; }
+
+/* Tema Occhio di Sauron */
+body[data-theme="sauron"] {
+  background: radial-gradient(circle at 50% 45%, #260700 0%, #0b0200 65%, #040100 100%);
+  color: #ffe8cc;
+}
+
+body[data-theme="sauron"] .node-label,
+body[data-theme="sauron"] .stat,
+body[data-theme="sauron"] #agenda li,
+body[data-theme="sauron"] .setup-card,
+body[data-theme="sauron"] #typeBox input,
+body[data-theme="sauron"] #brainChip,
+body[data-theme="sauron"] #controls button {
+  border-color: rgba(255, 115, 0, 0.3);
+  box-shadow: 0 0 24px rgba(255, 68, 0, 0.14);
+}
+
+body[data-theme="sauron"] .node-label i,
+body[data-theme="sauron"] #micBar,
+body[data-theme="sauron"] .stat .bar i,
+body[data-theme="sauron"] #aiDot.connected,
+body[data-theme="sauron"] .status .dot {
+  background: linear-gradient(90deg, #ff2a00, #ff9900);
+  box-shadow: 0 0 12px rgba(255, 110, 0, 0.75);
+}
+
+body[data-theme="sauron"] #says span,
+body[data-theme="sauron"] .stat b,
+body[data-theme="sauron"] #statusText,
+body[data-theme="sauron"] #brainName,
+body[data-theme="sauron"] .brand b {
+  color: #ffb84d;
+  text-shadow: 0 0 14px rgba(255, 85, 0, 0.45);
+}
+
+body[data-theme="sauron"] .primary,
+body[data-theme="sauron"] .choice input:checked + span {
+  border-color: rgba(255, 140, 0, 0.6);
+  box-shadow: 0 0 16px rgba(255, 90, 0, 0.25);
+}
