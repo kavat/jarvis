@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#000">
   <title>J.A.R.V.I.S.</title>
+  <!-- Foglio di stile principale per HUD, animazioni, modale setup e temi -->
   <link rel="stylesheet" href="styles.css">
+  <!-- Import map per risolvere Three.js e gli addon JSM nei moduli ES -->
   <script type="importmap">
     { "imports": {
         "three": "/node_modules/three/build/three.module.js",
@@ -13,44 +15,63 @@
     } }
   </script>
 </head>
+<!-- data-mode pilota gli stati visivi dell'interfaccia (boot, listen, think, speak) -->
 <body data-mode="boot">
+  <!-- Canvas principale della scena 3D (orb olografica o Occhio di Sauron) -->
   <canvas id="gl"></canvas>
+  <!-- Contenitore delle etichette HTML proiettate sui nodi della rete neurale -->
   <div id="labels"></div>
+  <!-- Livelli decorativi di vignettatura, grana e scansione olografica -->
   <div class="vignette"></div>
   <div class="grain"></div>
   <div class="scan"></div>
 
+  <!-- Barra superiore con marchio, stato operativo, badge cervello e orologio -->
   <header class="top">
     <div class="brand">
       <div class="mark"><i></i><i></i><i></i></div>
       <div><b>J.A.R.V.I.S.</b><small>PERSONAL COGNITIVE SYSTEM</small></div>
     </div>
-    <div class="status"><span class="dot"></span><span id="statusText">INIZIALIZZAZIONE</span><span id="brainChip" hidden><i>CERVELLO</i><b id="brainName"></b></span></div>
+    <div class="status">
+      <span class="dot"></span>
+      <span id="statusText">INIZIALIZZAZIONE</span>
+      <span id="brainChip" hidden><i>CERVELLO</i><b id="brainName"></b></span>
+    </div>
     <div class="clock"><b id="clock">--:--:--</b><small id="date"></small></div>
   </header>
 
+  <!-- Area statistiche / telemetria dinamica -->
   <section id="stats" aria-live="polite"></section>
 
+  <!-- Timeline degli impegni odierni -->
   <section id="timeline">
     <h3><span>AGENDA</span><em>OGGI</em></h3>
     <ol id="agenda"></ol>
   </section>
 
-  <div id="thinking">
+  <!-- Indicatore visivo durante l'elaborazione della risposta -->
+  <div id="thinking" hidden>
     <span id="thinkLabel">ANALISI SEMANTICA</span>
-    <div class="think-row"><b id="synapses">0</b><small>SINAPSI<br>ATTIVATE</small><em id="thinkTime">0.0s</em></div>
+    <div class="think-row">
+      <b id="synapses">0</b>
+      <small>SINAPSI<br>ATTIVATE</small>
+      <em id="thinkTime">0.0s</em>
+    </div>
   </div>
 
+  <!-- Sottotitoli: #you mostra ciò che hai detto/scritto, #says la risposta -->
   <div id="caption">
     <p id="you"></p>
     <p id="says"></p>
   </div>
 
+  <!-- Suggerimento wake word e barra del livello microfono -->
   <div id="hint">
     <span>DÌ</span><b>«CIAO JARVIS»</b>
     <div class="mic"><i id="micBar"></i></div>
   </div>
 
+  <!-- Schermata iniziale di attivazione per sbloccare AudioContext, microfono e webcam -->
   <div id="gate">
     <div class="gate-inner">
       <div class="gate-ring"></div>
@@ -60,20 +81,28 @@
     </div>
   </div>
 
-  <!-- Configurazione guidata: si apre al primo avvio e dal pulsante CONFIGURA -->
+  <!-- Configurazione guidata: si apre al primo avvio o tramite il pulsante CONFIGURA -->
   <div id="setup" class="setup">
     <form class="setup-card" id="setupForm" autocomplete="off">
       <span class="kicker">CONFIGURAZIONE · 1 MINUTO</span>
       <h2>Attiviamo J.A.R.V.I.S.</h2>
 
+      <!-- Passo 01: scelta del cervello AI -->
       <section class="step">
-        <div class="step-head"><b>01</b><div><h3>Cervello AI <em>obbligatorio</em></h3><p>Scegli come ragiona Jarvis: gratis, passando da un'AI all'altra quando una finisce i limiti, oppure con OpenAI a consumo.</p></div></div>
+        <div class="step-head">
+          <b>01</b>
+          <div>
+            <h3>Cervello AI <em>obbligatorio</em></h3>
+            <p>Scegli come ragiona Jarvis: gratis, passando da un'AI all'altra quando una finisce i limiti, oppure con OpenAI a consumo.</p>
+          </div>
+        </div>
         <div class="choice">
           <label><input type="radio" name="brain" value="free" checked> Gratis (FreeLLMAPI)</label>
           <label><input type="radio" name="brain" value="openai"> OpenAI</label>
           <label><input type="radio" name="brain" value="ollama"> Ollama (locale)</label>
         </div>
 
+        <!-- Opzioni per Ollama locale -->
         <div id="ollamaBox" hidden>
           <small class="state" id="ollamaState"></small>
           <div class="field">
@@ -84,6 +113,7 @@
           <p class="fine">Utilizza un modello installato localmente tramite Ollama.</p>
         </div>
 
+        <!-- Istruzioni e chiave per FreeLLMAPI -->
         <div id="freeBox">
           <small class="state" id="freeState"></small>
           <ol class="howto">
@@ -99,27 +129,41 @@
             </li>
             <li>Torna qui e premi <b>Attiva Jarvis</b>: si collega da solo.</li>
           </ol>
-          <details><summary>Non si collega da solo?</summary>
+          <details>
+            <summary>Non si collega da solo?</summary>
             <p>Clicca l'icona di FreeLLMAPI vicino all'orologio, premi <b>Copy Key</b> e incolla qui la chiave (inizia con freellmapi-).</p>
             <div class="field"><input id="freeKey" type="password" placeholder="freellmapi-..." spellcheck="false"></div>
             <p class="fine">I piani gratuiti hanno dei limiti giornalieri e alcuni servizi possono usare le conversazioni per migliorare i loro modelli. Le chiavi restano sul tuo computer.</p>
           </details>
         </div>
 
+        <!-- Chiave API per OpenAI -->
         <div id="openaiBox">
           <div class="field">
             <input id="openaiKey" type="password" placeholder="sk-..." spellcheck="false">
             <a class="btn" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OTTIENI LA CHIAVE ↗</a>
           </div>
           <small class="state" id="openaiState"></small>
-          <details><summary>Come si ottiene?</summary>
-            <ol><li>Apri il link, accedi o registrati su OpenAI.</li><li>Clicca <b>Create new secret key</b>, dagli un nome (es. Jarvis) e copia la chiave.</li><li>In <b>Billing</b> aggiungi qualche euro di credito: le API si pagano a consumo (poche decine di centesimi per centinaia di domande).</li></ol>
+          <details>
+            <summary>Come si ottiene?</summary>
+            <ol>
+              <li>Apri il link, accedi o registrati su OpenAI.</li>
+              <li>Clicca <b>Create new secret key</b>, dagli un nome (es. Jarvis) e copia la chiave.</li>
+              <li>In <b>Billing</b> aggiungi qualche euro di credito: le API si pagano a consumo (poche decine di centesimi per centinaia di domande).</li>
+            </ol>
           </details>
         </div>
       </section>
 
+      <!-- Passo 02: configurazione voce -->
       <section class="step">
-        <div class="step-head"><b>02</b><div><h3>Voce <em>facoltativo</em></h3><p>Con ElevenLabs Jarvis ha una voce britannica molto realistica. Senza, usa una voce neurale gratuita.</p></div></div>
+        <div class="step-head">
+          <b>02</b>
+          <div>
+            <h3>Voce <em>facoltativo</em></h3>
+            <p>Con ElevenLabs Jarvis ha una voce britannica molto realistica. Senza, usa una voce neurale gratuita.</p>
+          </div>
+        </div>
         <div class="choice">
           <label><input type="radio" name="voice" value="free" checked> Voce gratuita</label>
           <label><input type="radio" name="voice" value="eleven"> ElevenLabs</label>
@@ -132,7 +176,6 @@
             <input id="voiceStudioVoice" type="text" placeholder="es. Penelope (oppure default)" autocomplete="off">
             <small class="state" id="voiceStudioState"></small>
           </div>
-
         </div>
         <div class="field" id="elevenField">
           <input id="elevenKey" type="password" placeholder="sk_..." spellcheck="false">
@@ -141,11 +184,19 @@
         <small class="state" id="elevenState"></small>
       </section>
 
+      <!-- Passo 03: collegamento calendario iCal -->
       <section class="step">
-        <div class="step-head"><b>03</b><div><h3>Calendario <em>facoltativo</em></h3><p>Incolla il link privato del tuo calendario: Jarvis conoscerà i tuoi impegni.</p></div></div>
+        <div class="step-head">
+          <b>03</b>
+          <div>
+            <h3>Calendario <em>facoltativo</em></h3>
+            <p>Incolla il link privato del tuo calendario: Jarvis conoscerà i tuoi impegni.</p>
+          </div>
+        </div>
         <div class="field"><input id="calendarUrl" type="password" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" spellcheck="false"></div>
         <small class="state" id="calendarState"></small>
-        <details><summary>Dove trovo il link?</summary>
+        <details>
+          <summary>Dove trovo il link?</summary>
           <p><b>Google Calendar</b> (da computer): apri <a href="https://calendar.google.com/calendar/r/settings" target="_blank" rel="noopener">Impostazioni</a> → a sinistra clicca il tuo calendario sotto «Impostazioni dei miei calendari» → scorri fino a <b>Indirizzo segreto in formato iCal</b> → copia.</p>
           <p><b>Apple iCloud</b>: app Calendario → clic destro sul calendario → <b>Condividi</b> → attiva <b>Calendario pubblico</b> → copia il link (inizia con webcal://).</p>
           <p><b>Outlook</b>: Impostazioni → Calendario → <b>Calendari condivisi</b> → Pubblica un calendario → copia il link <b>ICS</b>.</p>
@@ -153,8 +204,15 @@
         </details>
       </section>
 
+      <!-- Passo 04: selezione tema grafico -->
       <section class="step">
-        <div class="step-head"><b>04</b><div><h3>Tema grafico <em>facoltativo</em></h3><p>Passa dall'interfaccia olografica J.A.R.V.I.S. all'Occhio di Sauron infuocato.</p></div></div>
+        <div class="step-head">
+          <b>04</b>
+          <div>
+            <h3>Tema grafico <em>facoltativo</em></h3>
+            <p>Passa dall'interfaccia olografica J.A.R.V.I.S. all'Occhio di Sauron infuocato.</p>
+          </div>
+        </div>
         <div class="choice">
           <label><input type="radio" name="theme" value="jarvis" checked> J.A.R.V.I.S.</label>
           <label><input type="radio" name="theme" value="sauron"> Occhio di Sauron</label>
@@ -169,6 +227,7 @@
     </form>
   </div>
 
+  <!-- Barra dei controlli rapidi -->
   <nav id="controls">
     <button id="setupBtn"><i id="aiDot"></i><span>CONFIGURA</span></button>
     <button id="pauseBtn"><span>PAUSA</span></button>
@@ -176,8 +235,10 @@
     <small>D diagnostica · T scrivi · W risveglia · R reset · J registrazione</small>
   </nav>
 
+  <!-- Campo di scrittura diretta per inviare comandi/domande da tastiera -->
   <form id="typeBox"><input placeholder="Scrivi a Jarvis e premi Invio…" autocomplete="off"></form>
 
+  <!-- Pannello diagnostico (mostrabile/nascondibile con il tasto D) -->
   <aside id="debug">
     <div class="dh">VOICE DIAGNOSTICS</div>
     <dl>
@@ -192,6 +253,7 @@
     </dl>
   </aside>
 
+  <!-- Entry point ES module -->
   <script type="module" src="app.js"></script>
 </body>
 </html>
