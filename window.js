@@ -1,18 +1,18 @@
 // ============================================================================
-// window.js — Finestre olografiche: spostamento, ingrandimento/riduzione e persistenza
+// window.js — Finestre olografiche: spostamento, ingrandimento/riduzione e chiusura
 // ============================================================================
-// Controlli separati per evitare confusione:
-// - Pinch e trascina sul corpo/header della finestra: sposta la finestra.
-// - Pinch (o clic) su "+" e "−": ingrandisce o rimpicciolisce a scatti del 25%.
-// - Pinch e trascina sull'angolo "⌟" in basso a destra: ridimensiona trascinando.
-// - Pulsante "×": chiude la finestra.
-// Ogni modifica viene salvata su localStorage e sincronizzata su data/windows.json.
+// Miglioramenti per i gesti con la mano:
+// - Area di aggancio più ampia su "+", "−", "×" e angolo "⌟".
+// - Memoria dell'ultimo controllo puntato (hoverMemory) così un piccolo spostamento
+//   del dito proprio mentre chiudi pollice e indice non fa "mancare" il pulsante.
+// - Ridimensionamento dall'angolo più reattivo e salvataggio su localStorage + server.
 // ============================================================================
 
 const STORAGE_KEY = "jarvis_holo_windows_v1";
 const MIN_W = 240;
 const MIN_H = 150;
 const STEP_RATIO = 0.25; // +25% o -25% a ogni pressione di "+" o "−"
+const RESIZE_GAIN = 1.35; // reattività del trascinamento sull'angolo "⌟"
 
 function injectWindowStyles() {
   if (document.getElementById("jarvis-window-styles")) return;
@@ -105,33 +105,37 @@ function injectWindowStyles() {
     .holo-win-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
       flex: 0 0 auto;
     }
+    /* Pulsanti leggermente più grandi per essere facili da centrare con la mano */
     .holo-win-btn {
-      width: 28px;
-      height: 28px;
+      width: 32px;
+      height: 32px;
       border-radius: 50%;
-      border: 1px solid rgba(92, 225, 255, 0.35);
-      background: rgba(92, 225, 255, 0.08);
+      border: 1px solid rgba(92, 225, 255, 0.38);
+      background: rgba(92, 225, 255, 0.09);
       color: inherit;
-      font-size: 15px;
+      font-size: 16px;
       line-height: 1;
       cursor: pointer;
       display: grid;
       place-items: center;
       flex: 0 0 auto;
+      transition: transform 0.1s ease, background 0.12s ease, border-color 0.12s ease;
     }
     body[data-theme="sauron"] .holo-win-btn {
       border-color: rgba(255, 106, 26, 0.45);
       background: rgba(255, 106, 26, 0.12);
     }
     .holo-win-btn.hand-target {
-      background: rgba(92, 225, 255, 0.32);
+      transform: scale(1.14);
+      background: rgba(92, 225, 255, 0.34);
       border-color: #ffffff;
     }
     body[data-theme="sauron"] .holo-win-btn.hand-target {
-      background: rgba(255, 106, 26, 0.38);
+      transform: scale(1.14);
+      background: rgba(255, 106, 26, 0.4);
       border-color: #ffb36b;
     }
     .holo-win-body {
@@ -165,35 +169,37 @@ function injectWindowStyles() {
     body[data-theme="sauron"] .holo-win-body textarea {
       border-color: rgba(255, 106, 26, 0.28);
     }
-    /* Maniglia dedicata nell'angolo in basso a destra per ridimensionare tenendo il pinch */
+    /* Maniglia angolo in basso a destra per ridimensionare tenendo il pinch */
     .holo-win-corner {
       position: absolute;
-      right: 5px;
-      bottom: 5px;
-      width: 24px;
-      height: 24px;
-      border-radius: 6px;
-      border: 1px solid rgba(92, 225, 255, 0.35);
-      background: rgba(92, 225, 255, 0.08);
+      right: 4px;
+      bottom: 4px;
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      border: 1px solid rgba(92, 225, 255, 0.42);
+      background: rgba(92, 225, 255, 0.1);
       cursor: nwse-resize;
       display: grid;
       place-items: center;
-      font-size: 11px;
-      opacity: 0.8;
+      font-size: 12px;
+      opacity: 0.85;
+      transition: transform 0.1s ease, background 0.12s ease;
     }
     body[data-theme="sauron"] .holo-win-corner {
-      border-color: rgba(255, 106, 26, 0.45);
-      background: rgba(255, 106, 26, 0.14);
+      border-color: rgba(255, 106, 26, 0.5);
+      background: rgba(255, 106, 26, 0.15);
     }
     .holo-win-corner.hand-target,
     .holo-win.resizing .holo-win-corner {
       opacity: 1;
-      background: rgba(92, 225, 255, 0.32);
+      transform: scale(1.12);
+      background: rgba(92, 225, 255, 0.34);
       border-color: #ffffff;
     }
     body[data-theme="sauron"] .holo-win-corner.hand-target,
     body[data-theme="sauron"] .holo-win.resizing .holo-win-corner {
-      background: rgba(255, 106, 26, 0.38);
+      background: rgba(255, 106, 26, 0.4);
       border-color: #ffb36b;
     }
   `;
@@ -205,8 +211,9 @@ export class HoloWindowManager {
     this.onSound = onSound;
     this.windows = new Map();
     this.zCounter = 61;
-    this.grabbed = null;  // { id, offsetX, offsetY } -> trascinamento posizione
-    this.resizing = null; // { id, startX, startY, startW, startH } -> trascinamento angolo
+    this.grabbed = null;     // { id, offsetX, offsetY } -> spostamento attivo
+    this.resizing = null;    // { id, startX, startY, startW, startH } -> resize attivo dall'angolo
+    this.lastControl = null; // { winId, action: "close"|"plus"|"minus"|"corner", at } -> tolleranza durante chiusura dita
     this.syncTimer = null;
 
     injectWindowStyles();
@@ -392,14 +399,14 @@ export class HoloWindowManager {
       ta.addEventListener("input", () => this.saveState());
       bodyEl.appendChild(ta);
     } else {
-      bodyEl.textContent = content || "Scheda attiva. Pinch per spostare, + / − per scalare, ⌟ per ridimensionare.";
+      bodyEl.textContent = content || "Scheda attiva. Pinch per spostare, + / − per scalare, ⌟ per ridimensionare, × per chiudere.";
     }
 
     const winObj = { id, tag, title, editable, el, x: posX, y: posY, width: winW, height: winH };
     this.windows.set(id, winObj);
     this.layer.appendChild(el);
 
-    // Trascinamento da mouse/touch sull'intestazione
+    // Trascinamento mouse/touch sull'intestazione
     const head = el.querySelector(".holo-win-head");
     el.addEventListener("pointerdown", () => this.focus(id));
     head.addEventListener("pointerdown", (e) => {
@@ -416,7 +423,7 @@ export class HoloWindowManager {
       window.addEventListener("pointerup", onUp);
     });
 
-    // Ridimensionamento da mouse/touch sull'angolo in basso a destra
+    // Ridimensionamento mouse/touch sull'angolo
     const corner = el.querySelector(".holo-win-corner");
     corner.addEventListener("pointerdown", (e) => {
       e.preventDefault();
@@ -454,7 +461,6 @@ export class HoloWindowManager {
     win.el.style.height = `${nextH}px`;
   }
 
-  // Ingrandisce o rimpicciolisce a scatti regolari (es. 1.25 per +25%, 0.75 per -25%)
   stepSize(id, multiplier) {
     const win = this.windows.get(id);
     if (!win) return;
@@ -490,6 +496,7 @@ export class HoloWindowManager {
     if (!win) return;
     if (this.grabbed?.id === id) this.grabbed = null;
     if (this.resizing?.id === id) this.resizing = null;
+    if (this.lastControl?.winId === id) this.lastControl = null;
     win.el.remove();
     this.windows.delete(id);
     this.saveState({ immediateServer: true });
@@ -500,26 +507,26 @@ export class HoloWindowManager {
     [...this.windows.keys()].forEach((id) => this.close(id));
   }
 
-  // Rileva su quale finestra e su quale controllo puntato (×, +, −, angolo ⌟) cade il cursore
+  // Hit-test con padding ampio sui pulsanti e sull'angolo per facilitare il pinch
   hitTest(x, y) {
     const candidates = [...this.windows.values()].sort((a, b) => Number(b.el.style.zIndex) - Number(a.el.style.zIndex));
     for (const win of candidates) {
       const rect = win.el.getBoundingClientRect();
-      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-        const closeRect = win.el.querySelector(".holo-win-close").getBoundingClientRect();
-        const plusRect = win.el.querySelector(".holo-win-plus").getBoundingClientRect();
-        const minusRect = win.el.querySelector(".holo-win-minus").getBoundingClientRect();
-        const cornerRect = win.el.querySelector(".holo-win-corner").getBoundingClientRect();
+      const closeRect = win.el.querySelector(".holo-win-close").getBoundingClientRect();
+      const plusRect = win.el.querySelector(".holo-win-plus").getBoundingClientRect();
+      const minusRect = win.el.querySelector(".holo-win-minus").getBoundingClientRect();
+      const cornerRect = win.el.querySelector(".holo-win-corner").getBoundingClientRect();
 
-        const near = (r, pad = 6) => x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+      const near = (r, pad) => x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
 
-        return {
-          win,
-          onClose: near(closeRect),
-          onPlus: near(plusRect),
-          onMinus: near(minusRect),
-          onCorner: near(cornerRect, 10),
-        };
+      const onClose = near(closeRect, 14);
+      const onPlus = near(plusRect, 14);
+      const onMinus = near(minusRect, 14);
+      const onCorner = near(cornerRect, 22);
+
+      // Consenti il pinch anche appena fuori dal bordo se punta l'angolo o un pulsante
+      if ((x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) || onClose || onPlus || onMinus || onCorner) {
+        return { win, onClose, onPlus, onMinus, onCorner };
       }
     }
     return null;
@@ -576,8 +583,8 @@ export class HoloWindowManager {
 
   resizeTo(pointerX, pointerY) {
     if (!this.resizing) return;
-    const dx = pointerX - this.resizing.startX;
-    const dy = pointerY - this.resizing.startY;
+    const dx = (pointerX - this.resizing.startX) * RESIZE_GAIN;
+    const dy = (pointerY - this.resizing.startY) * RESIZE_GAIN;
     this.setSize(this.resizing.id, this.resizing.startW + dx, this.resizing.startH + dy);
   }
 
@@ -590,7 +597,6 @@ export class HoloWindowManager {
     this.onSound?.("drop");
   }
 
-  // Aggiorna trascinamento/ridimensionamento continuo oppure evidenzia il bersaglio sotto la mano
   handleHandMove({ x, y, pinching }) {
     if (pinching && this.resizing) {
       this.resizeTo(x, y);
@@ -600,7 +606,15 @@ export class HoloWindowManager {
       this.dragTo(x, y);
       return;
     }
+
     const hit = this.hitTest(x, y);
+    if (hit && !pinching) {
+      const action = hit.onClose ? "close" : hit.onPlus ? "plus" : hit.onMinus ? "minus" : hit.onCorner ? "corner" : null;
+      if (action) {
+        this.lastControl = { winId: hit.win.id, action, at: performance.now() };
+      }
+    }
+
     for (const win of this.windows.values()) {
       const isTargetWin = hit?.win.id === win.id;
       win.el.classList.toggle("hand-hover", isTargetWin);
@@ -611,10 +625,37 @@ export class HoloWindowManager {
     }
   }
 
-  // Al pinch: esegue subito l'azione del controllo puntato oppure avvia trascinamento/resize
   handleHandPinchStart({ x, y }) {
-    const hit = this.hitTest(x, y);
+    let hit = this.hitTest(x, y);
+
+    // Se il cursore era appena sopra +, −, × o ⌟ negli ultimi 450ms, recupera quel controllo
+    if (hit && !hit.onClose && !hit.onPlus && !hit.onMinus && !hit.onCorner && this.lastControl) {
+      const age = performance.now() - this.lastControl.at;
+      if (age < 450 && this.lastControl.winId === hit.win.id) {
+        hit = {
+          ...hit,
+          onClose: this.lastControl.action === "close",
+          onPlus: this.lastControl.action === "plus",
+          onMinus: this.lastControl.action === "minus",
+          onCorner: this.lastControl.action === "corner",
+        };
+      }
+    } else if (!hit && this.lastControl && performance.now() - this.lastControl.at < 350) {
+      const win = this.windows.get(this.lastControl.winId);
+      if (win) {
+        hit = {
+          win,
+          onClose: this.lastControl.action === "close",
+          onPlus: this.lastControl.action === "plus",
+          onMinus: this.lastControl.action === "minus",
+          onCorner: this.lastControl.action === "corner",
+        };
+      }
+    }
+
     if (!hit) return false;
+    this.lastControl = null;
+
     if (hit.onClose) {
       this.close(hit.win.id);
       return true;
@@ -635,7 +676,6 @@ export class HoloWindowManager {
     return true;
   }
 
-  // Al rilascio del pinch: chiude il trascinamento o il resize continuo e salva
   handleHandPinchEnd() {
     if (this.resizing) this.endResize();
     if (this.grabbed) this.endDrag();

@@ -54,6 +54,63 @@ const SAURON_VOICE = {
   pitch: process.env.SAURON_TTS_PITCH || "-18Hz",
 };
 
+// ============================================================================
+// Controllo connessione Internet e fallback temporaneo su Ollama (in memoria)
+// ============================================================================
+// Nota: non modifica mai secrets.json né db.json, così se Internet cade e poi
+// torna, il cervello configurato originariamente viene ripristinato da solo.
+let internetOnline = true;
+let netOverrideBrain = null; // null = usa configurazione normale | "ollama" = fallback offline
+let lastNetCheckAt = 0;
+
+// Verifica reale della connettività esterna con timeout rapido
+async function probeInternet() {
+  const targets = [
+    "https://1.1.1.1/cdn-cgi/trace",
+    "https://clients3.google.com/generate_204",
+  ];
+  for (const url of targets) {
+    try {
+      const r = await fetch(url, {
+        method: "GET",
+        cache: "no-store",
+        signal: AbortSignal.timeout(2500),
+      });
+      if (r.ok || r.status === 204) return true;
+    } catch {}
+  }
+  return false;
+}
+
+// Aggiorna lo stato di Internet e gestisce il fallback temporaneo su Ollama
+async function checkInternetAndFallback({ force = false } = {}) {
+  if (!force && Date.now() - lastNetCheckAt < 10_000) {
+    return { online: internetOnline, overrideBrain: netOverrideBrain };
+  }
+  lastNetCheckAt = Date.now();
+  const prevOnline = internetOnline;
+  const online = await probeInternet();
+  internetOnline = online;
+
+  if (!online) {
+    // Internet assente: attiva fallback temporaneo su Ollama senza toccare la config salvata
+    if (netOverrideBrain !== "ollama") {
+      netOverrideBrain = "ollama";
+      console.warn("[rete] Connessione Internet assente -> fallback temporaneo su OLLAMA (configurazione invariata)");
+    }
+  } else {
+    // Internet presente: rimuove qualsiasi fallback temporaneo
+    if (netOverrideBrain !== null) {
+      netOverrideBrain = null;
+      console.log("[rete] Connessione Internet presente -> ripristinato cervello configurato");
+    } else if (!prevOnline) {
+      console.log("[rete] Connessione Internet presente");
+    }
+  }
+
+  return { online: internetOnline, overrideBrain: netOverrideBrain };
+}
+
 // ---------------------------------------------------------------- dati, chiavi e finestre
 let db, secrets = {};
 
@@ -110,6 +167,10 @@ async function saveWindows(rawList) {
 }
 
 const brainMode = () => {
+  // Se Internet è assente, usa Ollama in memoria senza modificare la configurazione salvata
+  if (netOverrideBrain === "ollama") {
+    return "ollama";
+  }
   const selected = process.env.JARVIS_BRAIN || secrets.BRAIN;
   if (["free", "openai", "ollama"].includes(selected)) {
     return selected;
@@ -777,6 +838,13 @@ await memory.init(db.memories);
 setTimeout(warmBriefing, 800);
 setTimeout(() => brainMode() === "openai" && key("OPENAI_API_KEY") && pickModel(), 1200);
 
+await loadData();
+await memory.init(db.memories);
+await checkInternetAndFallback({ force: true });
+setInterval(() => {
+  checkInternetAndFallback({ force: true }).catch(() => {});
+}, 60_000);
+
 createServer(async (req, res) => {
   try {
     const u = new URL(req.url, "http://localhost"), p = u.pathname;
@@ -784,6 +852,20 @@ createServer(async (req, res) => {
     if (p === "/api/bootstrap") {
       const [b, setup] = await Promise.all([briefing(), setupStatus()]);
       return send(res, 200, { settings: { addressAs: db.settings.addressAs }, setup, briefing: b, memories: (await memory.forPrompt()).facts.slice(-5).reverse().map((text) => ({ text })) });
+    }
+    // Controllo stato rete e cervello attivo (con eventuale fallback temporaneo su Ollama)
+    if (p === "/api/net/health" && req.method === "GET") {
+      const force = u.searchParams.get("force") === "1";
+      const net = await checkInternetAndFallback({ force });
+      const ol = await ollama.status();
+      return send(res, 200, {
+        online: net.online,
+        fallbackOllama: net.overrideBrain === "ollama",
+        activeBrain: brainMode(),
+        configuredBrain: process.env.JARVIS_BRAIN || secrets.BRAIN || (key("OPENAI_API_KEY") ? "openai" : "free"),
+        ollamaOnline: !!ol.online,
+        ollamaModels: ol.models || [],
+      });
     }
     // Lettura e salvataggio persistente delle finestre su data/windows.json
     if (p === "/api/windows" && req.method === "GET") {
