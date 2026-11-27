@@ -1,46 +1,52 @@
 // ============================================================================
-// app.js — Orchestrazione centrale di J.A.R.V.I.S. / Sauron
+// app.js — Controllore principale dell'interfaccia J.A.R.V.I.S. / Sauron
 // ============================================================================
-// Collega:
-// - Motore 3D olografico (JarvisScene)
-// - Finestre spaziali persistenti (HoloWindowManager)
-// - Tracciamento mani tramite webcam precaricato in background (HandTracker)
-// - Sintesi e riconoscimento vocale (Mouth, Ears, SoundFX)
-// - Monitoraggio rete (all'avvio + ogni 60s) con bannerino, diagnostica e fallback Ollama
+// Questo file coordina tutti i moduli lato client:
+// 1. Scena 3D (JarvisScene da ./scene.js)
+// 2. Audio, sintesi vocale, riconoscimento vocale ed effetti sonori (./audio.js)
+// 3. Finestre olografiche mobili/ridimensionabili/chiudibili (HoloWindowManager)
+// 4. Tracciamento mani con webcam e MediaPipe (HandTracker)
+// 5. Controllo connessione Internet (all'avvio + ogni 60s) con bannerino,
+//    voce "RETE" nella diagnostica <dl> e fallback automatico su Ollama.
 // ============================================================================
 
 import { JarvisScene } from "./scene.js";
-import { Ears, Mouth, SoundFX } from "./audio.js";
+import { Ears, Mouth, sfx } from "./audio.js";
 import { HoloWindowManager } from "./window.js";
 import { HandTracker } from "./hand.js";
 
+// Scorciatoia per recuperare un elemento del DOM tramite il suo id
 const $ = (id) => document.getElementById(id);
 
+// Stato globale dell'applicazione
 let state = {
   settings: {
-    wakeWord: "jarvis",
-    voiceName: "",
-    voiceRate: 1.0,
-    voicePitch: 0.94,
-    addressAs: "Signore",
-    city: "",
+    wakeWord: "jarvis",   // Parola di attivazione vocale
+    voiceName: "",        // Nome voce opzionale per SpeechSynthesis
+    voiceRate: 1.0,       // Velocità di lettura
+    voicePitch: 0.94,     // Tonalità della voce
+    addressAs: "Signore", // Come si rivolge all'utente
+    city: "",             // Città opzionale
   },
-  briefing: { today: [] },
-  setup: {},
+  briefing: { today: [] }, // Impegni del giorno
+  setup: {},             // Configurazione cervelli AI (gratis, OpenAI, Ollama)
 };
 
-let awake = false;
-let sleeping = false;
-let busy = false;
-let speaking = false;
-let lastSpokenAt = 0;
-let history = [];
-let pendingAgenda = null;
-let netCheckTimer = null;
+// Flag di stato per ascolto, elaborazione e sintesi vocale
+let awake = false;         // True quando J.A.R.V.I.S. ha risposto alla wake word
+let sleeping = false;      // True quando è in standby esplicito
+let busy = false;          // True mentre attende una risposta da /api/chat
+let speaking = false;      // True mentre sta parlando (serve per evitare l'auto-ascolto/eco)
+let lastSpokenAt = 0;     // Timestamp dell'ultima frase pronunciata
+let history = [];          // Cronologia recente della conversazione
+let pendingAgenda = null;  // Eventuale impegno in attesa di conferma
+let netCheckTimer = null;  // ID del timer periodico (ogni 60s) per il controllo rete
 
 // ============================================================================
-// Helper API & Diagnostica
+// Funzioni di utilità per chiamate API e pannello di diagnostica
 // ============================================================================
+
+// Esegue una richiesta JSON verso il backend e lancia un errore se lo stato HTTP non è OK
 async function api(url, opts = {}) {
   const r = await fetch(url, {
     headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
@@ -51,11 +57,13 @@ async function api(url, opts = {}) {
   return data;
 }
 
+// Aggiorna il testo di un campo del pannello debug se presente nel DOM
 function debug(id, val) {
   const el = $(id);
   if (el) el.textContent = val;
 }
 
+// Aggiorna etichetta di stato principale, attributo data-mode sul body e riga STATO in debug
 function setStatus(label, mode = "") {
   const el = $("status");
   if (el) el.textContent = label;
@@ -63,35 +71,70 @@ function setStatus(label, mode = "") {
   debug("debugState", label);
 }
 
+// Mostra l'ultimo testo riconosciuto dalla voce o inviato da tastiera
 function showHeard(text) {
   const el = $("heard");
   if (el) el.textContent = text;
   debug("debugText", text || "—");
 }
 
+// Mostra l'ultima risposta testuale di J.A.R.V.I.S.
 function showReply(text) {
   const el = $("reply");
   if (el) el.textContent = text;
 }
 
 // ============================================================================
-// Tema J.A.R.V.I.S. / Sauron
+// Gestione tema visivo (J.A.R.V.I.S. ciano / Sauron rosso-fuoco)
 // ============================================================================
+
 function applyTheme(theme) {
+  // Normalizza il tema: accetta solo "sauron" o "jarvis"
   const next = theme === "sauron" ? "sauron" : "jarvis";
   document.body.dataset.theme = next;
   localStorage.setItem("jarvis_theme", next);
+
+  // Espone una funzione globale usata da audio.js per adattare voce ed effetti al tema
+  window.__jarvisTheme = () => next;
+
   const btn = $("themeBtn");
   if (btn) btn.textContent = next === "sauron" ? "TEMA: SAURON" : "TEMA: J.A.R.V.I.S.";
+
+  // Aggiorna anche la scena 3D (orb neurale <-> Occhio di Sauron)
   scene?.setTheme?.(next);
 }
 
 // ============================================================================
-// Scena 3D, Finestre Olografiche e Hand Tracking (precaricato)
+// Inizializzazione Scena 3D, Finestre Olografiche e Tracciamento Mani
 // ============================================================================
-const sfx = new SoundFX();
-const scene = new JarvisScene($("stage"));
 
+// Garantisce che esista un elemento <canvas> valido anche se index.html non lo ha ancora montato
+function ensureStageCanvas() {
+  let canvas = $("stage") || document.querySelector("canvas");
+  if (!canvas || canvas.tagName !== "CANVAS") {
+    canvas = document.createElement("canvas");
+    canvas.id = "stage";
+    canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;display:block;z-index:1;";
+    document.body.prepend(canvas);
+  }
+  return canvas;
+}
+
+// Garantisce che esista un contenitore per le etichette 3D proiettate sullo schermo
+function ensureLabelLayer() {
+  let layer = $("labels");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.id = "labels";
+    document.body.appendChild(layer);
+  }
+  return layer;
+}
+
+// Crea la scena 3D passando canvas e layer etichette
+const scene = new JarvisScene(ensureStageCanvas(), ensureLabelLayer());
+
+// Crea il gestore delle finestre olografiche e collega i suoni di apertura/chiusura/presa
 const windows = new HoloWindowManager({
   onSound: (kind) => {
     if (kind === "grab" || kind === "open") sfx.tick();
@@ -99,17 +142,19 @@ const windows = new HoloWindowManager({
   },
 });
 
+// Crea il tracciamento mani tramite webcam e collega i gesti alle finestre olografiche
 const hands = new HandTracker({
   onMove: (pt) => windows.handleHandMove(pt),
   onPinchStart: (pt) => {
     const hit = windows.handleHandPinchStart(pt);
-    if (hit) scene.burstSynapses(20);
+    // Se il pinch aggancia o aziona una finestra, fa partire una scarica di sinapsi nella scena 3D
+    if (hit) scene?.burstSynapses?.(20);
   },
   onPinchEnd: () => windows.handleHandPinchEnd(),
   onState: (msg) => debug("debugError", msg),
 });
 
-// Precarica il modello MediaPipe e avvia la webcam in background senza bloccare l'UI
+// Precarica il modello MediaPipe e avvia la webcam in background senza bloccare l'interfaccia
 async function preloadHandTracking() {
   try {
     await hands.ensureModel();
@@ -119,7 +164,7 @@ async function preloadHandTracking() {
   }
 }
 
-// Restituisce la finestra in primo piano (zIndex più alto)
+// Restituisce la finestra attualmente in primo piano (quella con zIndex più alto)
 function getTopWindow() {
   const list = [...windows.windows.values()].sort(
     (a, b) => (Number(b.el.style.zIndex) || 61) - (Number(a.el.style.zIndex) || 61)
@@ -128,14 +173,19 @@ function getTopWindow() {
 }
 
 // ============================================================================
-// Voce (Mouth + Ears)
+// Sintesi vocale (Mouth) e riconoscimento vocale (Ears)
 // ============================================================================
+
 const mouth = new Mouth({
+  // Collega il livello audio della voce alla scena 3D (pulsazione orb / occhio)
+  onLevel: (lvl) => scene?.setLevel?.(lvl),
+  // Quando inizia a parlare aggiorna lo stato e mette la scena in modalità "speak"
   onStart: () => {
     speaking = true;
     setStatus("PARLA", "speak");
     scene?.setSpeaking?.(true);
   },
+  // Quando finisce di parlare aggiorna il timestamp anti-eco e torna in ascolto o standby
   onEnd: () => {
     speaking = false;
     lastSpokenAt = Date.now();
@@ -144,9 +194,10 @@ const mouth = new Mouth({
   },
 });
 
+// Funzione comoda per mostrare il testo a schermo, impostare i parametri voce e farlo pronunciare
 function speak(text, meta = {}) {
   showReply(text);
-  mouth.setVoice({
+  mouth.setVoice?.({
     name: state.settings.voiceName,
     rate: state.settings.voiceRate,
     pitch: state.settings.voicePitch,
@@ -156,24 +207,31 @@ function speak(text, meta = {}) {
 }
 
 const ears = new Ears({
-  onResult: ({ text, isFinal }) => {
+  // Frase definitiva riconosciuta dal microfono
+  onFinal: (text) => {
     if (!text) return;
-    // Evita eco mentre J.A.R.V.I.S. sta parlando o nei primissimi ms successivi
+    // Ignora eventuale voce dell'assistente captata dal microfono (eco)
     if (speaking || Date.now() - lastSpokenAt < 450) return;
     showHeard(text);
-    if (isFinal) {
-      handleVoiceInput(text);
-    }
+    handleVoiceInput(text);
   },
+  // Trascrizione parziale mentre stai parlando
+  onInterim: (text) => {
+    if (!text) return;
+    if (speaking || Date.now() - lastSpokenAt < 450) return;
+    showHeard(text);
+  },
+  onState: (rec) => debug("debugRec", rec),
   onEngine: (eng) => debug("debugEngine", eng),
   onMic: (mic) => debug("debugMic", mic),
-  onRec: (rec) => debug("debugRec", rec),
   onError: (err) => debug("debugError", err || "—"),
 });
 
 // ============================================================================
-// Monitoraggio connessione Internet (avvio + ogni 60s) e fallback Ollama
+// Monitoraggio connessione Internet (all'avvio + ogni 60s) e fallback Ollama
 // ============================================================================
+
+// Crea il bannerino di stato rete in alto e inserisce <dt>RETE</dt><dd id="debugNet"> dentro #debug dl
 function ensureNetBanner() {
   let banner = document.getElementById("netBanner");
   if (!banner) {
@@ -204,19 +262,19 @@ function ensureNetBanner() {
   const dbg = document.getElementById("debug");
   if (!dbg) return banner;
 
-  // Rimuove eventuali vecchi contenitori extra fuori da <dl>
+  // Rimuove eventuali vecchi div extra creati in precedenza fuori da <dl>
   for (const oldDiv of [...dbg.querySelectorAll(":scope > div:not(.dh)")]) {
     if (oldDiv.querySelector("#debugNet")) oldDiv.remove();
   }
 
-  // Rimuove eventuali id duplicati dentro #debug
+  // Rimuove eventuali id duplicati all'interno di #debug
   const seenIds = new Set();
   for (const el of [...dbg.querySelectorAll("[id]")]) {
     if (seenIds.has(el.id)) el.remove();
     else seenIds.add(el.id);
   }
 
-  // Inserisce <dt>RETE</dt><dd id="debugNet"> dentro <dl> con lo stesso stile delle altre voci
+  // Inserisce la coppia <dt>RETE</dt><dd id="debugNet"> dentro <dl> con lo stesso stile delle altre righe
   if (!document.getElementById("debugNet")) {
     const dl = dbg.querySelector("dl");
     const dt = document.createElement("dt");
@@ -225,16 +283,14 @@ function ensureNetBanner() {
     dd.id = "debugNet";
     dd.textContent = "VERIFICA…";
 
-    if (dl) {
-      dl.append(dt, dd);
-    } else {
-      dbg.append(dt, dd);
-    }
+    if (dl) dl.append(dt, dd);
+    else dbg.append(dt, dd);
   }
 
   return banner;
 }
 
+// Aggiorna bannerino, diagnostica RETE e badge del cervello in base allo stato di rete
 function renderNetStatus(info) {
   const banner = ensureNetBanner();
   const isOnline = !!info?.online;
@@ -254,7 +310,7 @@ function renderNetStatus(info) {
     debug("debugNet", `CONNESSIONE INTERNET NON PRESENTE${olNote}`);
   }
 
-  // Aggiorna la badge del cervello attivo senza alterare state.setup salvato
+  // Se il server ha attivato il fallback temporaneo su Ollama, mostra Ollama nella badge senza sovrascrivere state.setup
   if (info?.activeBrain === "ollama") {
     const m = info.ollamaModels?.[0] || state.setup?.ollamaModel || "OLLAMA";
     showBrain({ provider: isOnline ? "OLLAMA" : "OLLAMA OFFLINE", model: m, via: `ollama/${m}` }, false);
@@ -263,6 +319,7 @@ function renderNetStatus(info) {
   }
 }
 
+// Interroga /api/net/health?force=1 per verificare la connessione reale e lo stato di Ollama
 async function checkInternetStatus() {
   ensureNetBanner();
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -291,6 +348,7 @@ async function checkInternetStatus() {
   }
 }
 
+// Avvia il controllo di rete subito e lo ripete ogni 60 secondi (più eventi online/offline del browser)
 function startInternetMonitor() {
   checkInternetStatus();
   clearInterval(netCheckTimer);
@@ -300,8 +358,9 @@ function startInternetMonitor() {
 }
 
 // ============================================================================
-// Badge Cervello & Setup
+// Badge cervello AI e modale Setup
 // ============================================================================
+
 function brainReady() {
   const s = state.setup || {};
   return !!(s.ready || s.freeReady || s.hasOpenAI || s.ollama?.online);
@@ -341,8 +400,9 @@ function closeSetup() {
 }
 
 // ============================================================================
-// Agenda
+// Rendering agenda giornaliera
 // ============================================================================
+
 function renderAgenda() {
   const list = $("agendaList");
   if (!list) return;
@@ -360,8 +420,10 @@ function renderAgenda() {
 }
 
 // ============================================================================
-// Riconoscimento Wake Word & Gestione Intenti (Voce + Testo)
+// Wake word e comandi locali / AI
 // ============================================================================
+
+// Espressioni regolari per i comandi diretti sulle finestre, mani, tema e standby
 const OPEN_WIN_CMD = /^(?:apri|crea|mostra|nuova)\s+(?:una\s+)?(?:finestra|scheda|pannello)(?:\s+(?:di|per|su|con))?\s*(.*)$/i;
 const CLOSE_WIN_CMD = /^(?:chiudi)\s+(?:tutte\s+le\s+|le\s+)?(?:finestre|schede|pannelli)$/i;
 const EXPAND_WIN_CMD = /^(?:ingrandisci|allarga|aumenta)\s+(?:la\s+)?(?:finestra|scheda|pannello)$/i;
@@ -373,6 +435,7 @@ const THEME_SAURON_CMD = /(?:modalit[àa]|tema|passa\s+a|attiva)\s+sauron/i;
 const THEME_JARVIS_CMD = /(?:modalit[àa]|tema|passa\s+a|attiva)\s+jarvis/i;
 const SLEEP_CMD = /^(?:riposa|vai\s+in\s+standby|buonanotte|stop\s+ascolto)$/i;
 
+// Gestisce l'ingresso vocale verificando wake word e stato di standby
 function handleVoiceInput(rawText) {
   const wake = (state.settings.wakeWord || "jarvis").toLowerCase().trim();
   const lower = rawText.toLowerCase().trim();
@@ -388,7 +451,6 @@ function handleVoiceInput(rawText) {
     return;
   }
 
-  // Se non è ancora sveglio, richiede la wake word
   if (!awake) {
     if (!lower.includes(wake)) return;
     awake = true;
@@ -408,11 +470,12 @@ function handleVoiceInput(rawText) {
   handleIntent(cleaned);
 }
 
+// Esegue un comando locale (finestre, mani, tema, standby) oppure invia il testo a /api/chat
 async function handleIntent(text) {
   const cleanCmd = text.replace(/[.!?]+$/, "").trim();
   if (!cleanCmd) return;
 
-  // --- Controlli rapidi sulle finestre (risposta immediata) ---
+  // Ingrandisce la finestra in primo piano del 25%
   if (EXPAND_WIN_CMD.test(cleanCmd)) {
     const top = getTopWindow();
     if (!top) return speak(`Non ci sono finestre aperte, ${state.settings.addressAs}.`);
@@ -420,6 +483,7 @@ async function handleIntent(text) {
     return speak(`Finestra ingrandita, ${state.settings.addressAs}.`);
   }
 
+  // Rimpicciolisce la finestra in primo piano del 25%
   if (SHRINK_WIN_CMD.test(cleanCmd)) {
     const top = getTopWindow();
     if (!top) return speak(`Non ci sono finestre aperte, ${state.settings.addressAs}.`);
@@ -427,6 +491,7 @@ async function handleIntent(text) {
     return speak(`Finestra ridotta, ${state.settings.addressAs}.`);
   }
 
+  // Chiude solo la finestra in primo piano
   if (CLOSE_ACTIVE_WIN_CMD.test(cleanCmd)) {
     const top = getTopWindow();
     if (!top) return speak(`Non ci sono finestre aperte, ${state.settings.addressAs}.`);
@@ -434,11 +499,13 @@ async function handleIntent(text) {
     return speak(`Finestra chiusa, ${state.settings.addressAs}.`);
   }
 
+  // Chiude tutte le finestre aperte
   if (CLOSE_WIN_CMD.test(cleanCmd)) {
     windows.closeAll();
     return speak(`Finestre chiuse, ${state.settings.addressAs}.`);
   }
 
+  // Crea una nuova finestra olografica e risponde subito a voce senza attendere la webcam
   const openMatch = cleanCmd.match(OPEN_WIN_CMD);
   if (openMatch) {
     const subject = (openMatch[1] || "").trim();
@@ -455,17 +522,15 @@ async function handleIntent(text) {
       content: isNotes ? "" : `Stato: operativo\nOra locale: ${new Date().toLocaleTimeString("it-IT")}\n\n${agendaSummary}`,
     });
 
-    // Se per qualsiasi motivo le mani non erano ancora attive, le avvia senza bloccare la voce
+    // Avvia le mani in background solo se non sono già attive, senza bloccare speak()
     if (!hands.active) {
       hands.start().catch(() => {});
     }
-    scene.burstSynapses(35);
+    scene?.burstSynapses?.(35);
 
-    // Parla subito, senza attendere nulla
     return speak(`Finestra ${subject || "olografica"} aperta, ${state.settings.addressAs}.`);
   }
 
-  // --- Controllo tracciamento mani ---
   if (HAND_ON_CMD.test(cleanCmd)) {
     hands.start().catch(() => {});
     return speak(`Tracciamento mani attivato, ${state.settings.addressAs}.`);
@@ -476,7 +541,6 @@ async function handleIntent(text) {
     return speak(`Tracciamento mani disattivato, ${state.settings.addressAs}.`);
   }
 
-  // --- Cambio tema ---
   if (THEME_SAURON_CMD.test(cleanCmd)) {
     applyTheme("sauron");
     return speak("Protocollo Sauron attivato.");
@@ -487,7 +551,6 @@ async function handleIntent(text) {
     return speak(`Interfaccia J.A.R.V.I.S. ripristinata, ${state.settings.addressAs}.`);
   }
 
-  // --- Standby ---
   if (SLEEP_CMD.test(cleanCmd)) {
     awake = false;
     sleeping = true;
@@ -495,7 +558,7 @@ async function handleIntent(text) {
     return speak(`In standby, ${state.settings.addressAs}.`);
   }
 
-  // --- Conferma evento agenda in sospeso ---
+  // Gestisce eventuale conferma o annullamento di un impegno in agenda
   if (pendingAgenda) {
     const yes = /^(?:s[ìi]|conferma|ok|vai|procedi|salva)/i.test(cleanCmd);
     const no = /^(?:no|annulla|lascia\s+stare)/i.test(cleanCmd);
@@ -517,11 +580,12 @@ async function handleIntent(text) {
     }
   }
 
-  // --- Invio al cervello AI (/api/chat) ---
+  // Invio al cervello AI sul server
   if (busy) return;
   busy = true;
   setStatus("ELABORO…", "think");
-  scene.burstSynapses(28);
+  scene?.setMode?.("think");
+  scene?.burstSynapses?.(28);
 
   try {
     const res = await api("/api/chat", {
@@ -553,12 +617,14 @@ async function handleIntent(text) {
     speak(`Si è verificato un errore: ${err.message}`);
   } finally {
     busy = false;
+    if (!speaking) scene?.setMode?.(awake ? "listen" : "boot");
   }
 }
 
 // ============================================================================
-// Eventi UI, Form di test e Scorciatoie da Tastiera
+// Collegamento pulsanti UI, form testuale e scorciatoie da tastiera
 // ============================================================================
+
 function bindUI() {
   const startOverlay = $("startOverlay");
   const startBtn = $("startBtn");
@@ -566,7 +632,6 @@ function bindUI() {
     if (startOverlay) startOverlay.hidden = true;
     sfx.wake();
     ears.start();
-    // Avvia anche il precaricamento webcam/mani al primo gesto utente se il browser richiede interazione
     if (!hands.active) preloadHandTracking();
   };
   startBtn?.addEventListener("click", activate);
@@ -603,21 +668,22 @@ function bindUI() {
   });
 
   window.addEventListener("keydown", (e) => {
+    // Non intercetta i tasti quando si sta scrivendo in un campo di input
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
-    // D -> mostra/nasconde pannello diagnostica
+    // D -> mostra o nasconde il pannello di diagnostica
     if (e.key === "d" || e.key === "D") {
       const dbg = $("debug");
       if (dbg) dbg.hidden = !dbg.hidden;
     }
 
-    // H -> attiva/disattiva tracciamento mani
+    // H -> attiva o disattiva il tracciamento mani
     if (e.key === "h" || e.key === "H") {
       hands.toggle();
     }
 
-    // + / = -> ingrandisce la finestra attiva
+    // + o = -> ingrandisce la finestra attiva
     if (e.key === "+" || e.key === "=") {
       const top = getTopWindow();
       if (top) {
@@ -635,7 +701,7 @@ function bindUI() {
       }
     }
 
-    // Backspace / Delete (fuori dai campi testo) -> chiude la finestra attiva
+    // Backspace o Delete -> chiude la finestra attiva
     if (e.key === "Backspace" || e.key === "Delete") {
       const top = getTopWindow();
       if (top) {
@@ -647,16 +713,22 @@ function bindUI() {
 }
 
 // ============================================================================
-// Avvio (Boot)
+// Sequenza di avvio (boot)
 // ============================================================================
+
 async function boot() {
+  // Applica subito il tema salvato e collega i controlli dell'interfaccia
+  applyTheme(localStorage.getItem("jarvis_theme") || "jarvis");
   bindUI();
+
+  // Avvia il monitoraggio della rete e ripristina le finestre salvate in locale
   startInternetMonitor();
   windows.restoreFromLocal({ silent: true });
 
-  // Precarica subito modello mani e webcam in background all'avvio
+  // Precarica il modello mani e la webcam in background senza attendere
   preloadHandTracking();
 
+  // Carica stato iniziale, agenda e finestre salvate sul server
   try {
     state = await api("/api/bootstrap");
     applyTheme(localStorage.getItem("jarvis_theme") || "jarvis");
@@ -669,6 +741,7 @@ async function boot() {
 
   renderAgenda();
 
+  // Controlla lo stato dei servizi vocali sul server per la riga VOCE in diagnostica
   fetch("/api/voice/health")
     .then((r) => r.json())
     .then((h) =>
