@@ -60,11 +60,15 @@ export class Mouth {
     this.analyser.smoothingTimeConstant = 0.5;
 
     this.gain = audioCtx.createGain();
-    this.gain.gain.value = 1.5;
+    // Un leggero incremento di livello aiuta le voci TTS che arrivano
+    // con volume RMS basso, senza alzare indiscriminatamente musica ed effetti.
+    this.gain.gain.value = 2.0;
 
+    // Compressione più efficace: limita i picchi dopo il boost e rende
+    // il parlato più uniforme, evitando che le sillabe deboli spariscano.
     const comp = audioCtx.createDynamicsCompressor();
-    comp.threshold.value = -14;
-    comp.ratio.value = 4;
+    comp.threshold.value = -18;
+    comp.ratio.value = 5;
     comp.attack.value = 0.003;
     comp.release.value = 0.2;
 
@@ -227,6 +231,7 @@ export class Mouth {
   browserSpeak(item, gen) {
     const u = new SpeechSynthesisUtterance(item.text);
     u.lang = "it-IT";
+    u.volume = 1.0;
     const isSauron = currentTheme() === "sauron";
     u.rate = isSauron ? 0.82 : Number(this.voiceCfg?.rate) || 1.02;
     u.pitch = isSauron ? 0.55 : Number(this.voiceCfg?.pitch) || 1.0;

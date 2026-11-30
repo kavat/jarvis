@@ -82,7 +82,7 @@
   </div>
 
   <!-- Configurazione guidata: si apre al primo avvio o tramite il pulsante CONFIGURA -->
-  <div id="setup" class="setup">
+  <div id="setup" class="setup" hidden>
     <form class="setup-card" id="setupForm" autocomplete="off">
       <span class="kicker">CONFIGURAZIONE · 1 MINUTO</span>
       <h2>Attiviamo J.A.R.V.I.S.</h2>
@@ -229,9 +229,9 @@
 
   <!-- Barra dei controlli rapidi -->
   <nav id="controls">
-    <button id="setupBtn"><i id="aiDot"></i><span>CONFIGURA</span></button>
-    <button id="pauseBtn"><span>PAUSA</span></button>
-    <button id="fsBtn"><span>SCHERMO INTERO</span></button>
+    <button type="button" id="setupBtn"><i id="aiDot"></i><span>CONFIGURA</span></button>
+    <button type="button" id="pauseBtn"><span>PAUSA</span></button>
+    <button type="button" id="fsBtn"><span>SCHERMO INTERO</span></button>
     <small>D diagnostica · T scrivi · W risveglia · R reset · J registrazione</small>
   </nav>
 
@@ -239,7 +239,7 @@
   <form id="typeBox"><input placeholder="Scrivi a Jarvis e premi Invio…" autocomplete="off"></form>
 
   <!-- Pannello diagnostico (mostrabile/nascondibile con il tasto D) -->
-  <aside id="debug">
+  <aside id="debug" hidden>
     <div class="dh">VOICE DIAGNOSTICS</div>
     <dl>
       <dt>STATO</dt><dd id="debugState">BOOT</dd>
