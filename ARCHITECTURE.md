@@ -800,6 +800,32 @@ Per provare gli script senza installare niente: `npm test` (controlla la sintass
 6. **Non provato su un server reale.** Gli script sono stati scritti con la documentazione delle distribuzioni e verificati con `--prova` e con i test, ma la prima installazione vera su Debian 12 è il collaudo: se un passo fallisce, rilancia lo script (è sicuro) e mandami l'errore.
 7. **CentOS 7 / RHEL 7** sono troppo vecchi (Python 3.6): usa Rocky/AlmaLinux 9 o Debian 12.
 
+### 16.5 Guida: primo accesso a FreeLLMAPI sul server (una volta sola)
+
+FreeLLMAPI è il «cervello gratuito». Sul server parte da solo, ma **va configurato una volta**: crei un account nel suo pannello e inserisci le chiavi gratuite dei fornitori. Dopo, Jarvis lo usa da solo e il pannello non serve più.
+
+1. **Apri il pannello** dal tuo computer: `https://NOMEMACCHINA.local:3443` (il nome è il risultato di `hostname` sul server, più `.local`). La prima volta il browser avvisa che il certificato non è fidato: «Avanzate → Procedi».
+2. **Ricava il codice di primo uso.** Sul server scrivi:
+   ```
+   sudo journalctl -u freellmapi --no-pager | grep -i "setup code"
+   ```
+   Risponde con una riga come `First-run setup code: EPS5GZHYTH`: il codice è la parola in fondo. Se non compare nulla, riavvia il servizio (`sudo systemctl restart freellmapi`) e ripeti il comando dopo qualche secondo: ne viene creato uno nuovo ad ogni avvio finché non esiste un account.
+3. **Crea l'account** nel pannello: inserisci il codice, poi un nome utente (o email) e una password a tua scelta. Possono essere anche inventati: servono solo per rientrare nel pannello. Jarvis **non** li usa e non li chiede mai.
+4. **Aggiungi le chiavi** nella scheda **Keys**: incolla almeno una chiave gratuita (per esempio Google AI Studio, Groq, Cerebras). Più ne metti, più Jarvis ha cervelli di riserva. Le chiavi dei fornitori si creano dai siti dei fornitori; quelle dell'app FreeLLMAPI sul Mac non si possono copiare sul server.
+5. **Torna in Jarvis** → CONFIGURA → cervello gratis. Se tutto è a posto vedi quante AI sono pronte.
+
+Se qualcosa non va:
+
+| Sintomo | Causa e rimedio |
+|---|---|
+| «FreeLLMAPI è acceso ma non ha ancora nessuna AI pronta» | Nel pannello non ci sono chiavi (o sono state rifiutate). Aggiungile in **Keys**. |
+| «Failed to fetch» creando l'account | nginx deve passare l'intestazione `Host` con la porta (`proxy_set_header Host $http_host;`): la versione attuale dello script lo fa già; se hai un file vecchio, rilancia `installa.sh`. |
+| Il pannello non si apre | `sudo /opt/jarvis/deploy/controlla.sh` e `sudo journalctl -u freellmapi -n 50`. |
+| Jarvis non trova la chiave da solo | Copia la «Unified API key» dal pannello e incollala nella pagina di Jarvis (CONFIGURA → cervello gratis). |
+| Hai perso la password del pannello | Non serve a Jarvis. Per ricreare l'account: `sudo systemctl stop freellmapi`, sposta o cancella `/opt/jarvis/.config/FreeLLMAPI/freeapi.db` (perdi le chiavi inserite), `sudo systemctl start freellmapi`, e ripeti da 2. |
+
+Nota: sulla porta 3443 non c'è nessuna password messa da noi (nginx lascia passare tutto, come per Jarvis). Quella che vedi è l'accesso di FreeLLMAPI stesso, che non si può disattivare.
+
 ---
 
 *Fine del documento. Se cambi un endpoint, una variabile, un file o un comportamento visibile, aggiorna la sezione corrispondente nello stesso intervento.*
