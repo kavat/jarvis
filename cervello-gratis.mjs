@@ -43,7 +43,9 @@ export async function locate(secrets) {
 // Controlla che il router sia acceso e quante AI gratuite sono pronte a rispondere.
 export async function status(secrets) {
   const { url, key, source } = await locate(secrets);
-  const out = { url, source, online: false, keyOk: false, ready: 0, dashboard: url.replace(/\/v1$/, "") };
+  // Su un server il pannello non sta su «localhost» del browser: FREELLM_DASHBOARD dice l'indirizzo pubblico.
+  const pubblico = String(process.env.FREELLM_DASHBOARD || secrets.FREELLM_DASHBOARD || "").trim();
+  const out = { url, source, online: false, keyOk: false, ready: 0, dashboard: /^https?:\/\//.test(pubblico) ? pubblico : url.replace(/\/v1$/, "") };
   if (!key) return out;
   try {
     const r = await fetch(`${url}/models?execution_status=ready`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(4000) });

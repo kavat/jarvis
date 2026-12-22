@@ -28,6 +28,13 @@ else
   nota "nginx non configurato (modalità --senza-proxy?)"
 fi
 
+if [ -f /etc/systemd/system/freellmapi.service ]; then
+  if systemctl is-active --quiet freellmapi.service 2>/dev/null; then
+    curl -fsS -o /dev/null http://127.0.0.1:3001/api/ping 2>/dev/null && bene "FreeLLMAPI attivo e risponde (cervello gratuito)" || male "FreeLLMAPI avviato ma non risponde  →  sudo journalctl -u freellmapi -n 50"
+  else male "FreeLLMAPI NON attivo  →  sudo journalctl -u freellmapi -n 50"; fi
+else
+  nota "FreeLLMAPI non installato (cervello gratuito assente: usa Ollama o OpenAI, o rilancia installa.sh --freellmapi)"
+fi
 [ -x "$CARTELLA/.venv/bin/python" ] && bene "voce neurale (Python) installata" || nota "Python/voce neurale non installati: usa la voce del browser"
 command -v espeak-ng >/dev/null 2>&1 && bene "voce locale di riserva (espeak-ng) presente" || nota "espeak-ng assente (facoltativo)"
 if command -v ollama >/dev/null 2>&1; then

@@ -753,7 +753,7 @@ sudo ./deploy/installa.sh --prova                        # mostra cosa farebbe, 
 sudo ./deploy/installa.sh                                # installa davvero
 ```
 
-Opzioni utili: `--ollama` (installa Ollama e scarica `gemma3:1b`, cambiabile con `--modello`), `--dominio nome --email indirizzo` (certificato vero Let's Encrypt), `--whisper`, `--piper`, `--telefono`, `--senza-proxy`, `--porta`, `--cartella`, `--password`. `./deploy/installa.sh --help` le elenca tutte.
+Opzioni utili: `--freellmapi` (cervello gratuito, pannello su :3443), `--ollama` (installa Ollama e scarica `gemma3:1b`, cambiabile con `--modello`), `--dominio nome --email indirizzo` (certificato vero Let's Encrypt), `--whisper`, `--piper`, `--telefono`, `--senza-proxy`, `--porta`, `--cartella`, `--password`. `./deploy/installa.sh --help` le elenca tutte.
 
 Cosa fa, in ordine:
 
@@ -788,7 +788,13 @@ Per provare gli script senza installare niente: `npm test` (controlla la sintass
 
 1. **Il browser continua a servire microfono, webcam e altoparlanti**: il server ospita solo la parte backend. Per questo Jarvis sul server non ha bisogno di schede audio.
 2. **Telefonate:** su un server l'audio della chiamata passa dal Bluetooth/scheda audio **del server**, non dal tuo browser. Hanno senso solo se il server sta in casa con casse e microfono collegati. `--telefono` installa Bluetooth e oFono; la configurazione è in §6.13 e va provata sul campo (`npm run telefono:diagnosi`). Su CentOS/Rocky oFono può non essere nei repository.
-3. **FreeLLMAPI**: la ricerca automatica della chiave cerca l'app sul computer. Sul server inserisci la chiave a mano nella pagina di configurazione, oppure usa `--ollama`.
+3. **FreeLLMAPI (cervello gratuito)**: sul Mac è l'app desktop; sul server si installa con `--freellmapi` come servizio `freellmapi.service` (immagine ufficiale `ghcr.io/tashfeenahmed/freellmapi`; Docker su Debian/Ubuntu, Podman su CentOS/Rocky/Alma), **tutto sul server**, senza tunnel:
+   - il router sta su `127.0.0.1:3001` e Jarvis lo trova da solo, come sul Mac: il suo database sta in `/opt/jarvis/.config/FreeLLMAPI/freeapi.db`, proprio dove `cervello-gratis.mjs` cerca la chiave unica per l'utente `jarvis`;
+   - il **pannello** si apre dal tuo computer su `https://indirizzo-del-server:3443` (stessa password di Jarvis, stesso certificato; nginx fa da porta d'ingresso). La pagina di configurazione di Jarvis lo linka grazie a `FREELLM_DASHBOARD` in `/etc/jarvis/jarvis.env`;
+   - **una volta sola**: apri il pannello, inserisci il codice di configurazione (lo script lo stampa alla fine; altrimenti `sudo journalctl -u freellmapi | grep -i "setup code"`) e in *Keys* aggiungi almeno una chiave gratuita. Come sul Mac, le chiavi dei fornitori vanno inserite da te: nessun servizio gratuito si può attivare al posto tuo;
+   - la chiave di cifratura sta in `/etc/jarvis/freellmapi.env` ed è nel backup notturno: **non perderla**;
+   - *da verificare sul server vero:* che il contenitore, avviato con l'utente `jarvis`, scriva il database in `/data/freeapi.db` e che il nome del file `unified_api_key` sia quello atteso. Se Jarvis non trova la chiave, copia la «Unified API key» dal pannello e incollala nella pagina di Jarvis.
+   - Non installati dallo script: **VoiceStudio** (voce premium, di solito su un altro computer: si indica l'indirizzo nella pagina) e ElevenLabs/calendario/OpenAI, che sono solo chiavi da inserire nella pagina di configurazione.
 4. **Ollama sul server** usa la CPU: con `gemma3:1b` va bene; modelli grandi richiedono RAM e tempo.
 5. **Gli indirizzi `127.0.0.1`** di Python, Ollama e VoiceStudio presuppongono che tutto giri sulla stessa macchina (ed è così con questo schema).
 6. **Non provato su un server reale.** Gli script sono stati scritti con la documentazione delle distribuzioni e verificati con `--prova` e con i test, ma la prima installazione vera su Debian 12 è il collaudo: se un passo fallisce, rilancia lo script (è sicuro) e mandami l'errore.

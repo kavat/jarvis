@@ -82,6 +82,28 @@ test("--prova stampa i passi e non crea la cartella di installazione", opt, () =
   assert.equal(readdirSync(tmp).includes("non-deve-esistere"), false);
 });
 
+test("--freellmapi: Docker su Debian, Podman su CentOS, pannello su 3443 senza tunnel, chiave trovata da Jarvis", opt, () => {
+  const d = prova("debian12", "--freellmapi");
+  assert.equal(d.status, 0, d.stderr);
+  assert.match(d.stdout, /docker\.io/);
+  assert.match(d.stdout, /freellmapi\.service/);
+  assert.match(d.stdout, /jarvis-freellmapi\.conf/);
+  assert.match(d.stdout, /:3443/);
+  assert.match(d.stdout, /\.config\/FreeLLMAPI/);
+  assert.doesNotMatch(d.stdout, /ssh -N|tunnel SSH/);
+  const c = prova("centos9", "--freellmapi");
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(c.stdout, /dnf install -y podman/);
+  assert.doesNotMatch(c.stdout, /docker\.io/);
+  assert.doesNotMatch(prova("debian12").stdout, /freellmapi\.service/);
+});
+
+test("l'aggiornamento non cancella dati di Jarvis né di FreeLLMAPI", opt, () => {
+  const r = prova("debian12");
+  assert.match(r.stdout, /--exclude \/data/);
+  assert.match(r.stdout, /--exclude \/\.config/);
+});
+
 test("il backup tiene solo le ultime copie e salta cache e modelli", opt, () => {
   const base = mkdtempSync(join(tmpdir(), "jarvis-bk-"));
   const dati = join(base, "app", "data");

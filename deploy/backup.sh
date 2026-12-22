@@ -20,6 +20,18 @@ umask 077
 tar -czf "$DEST" -C "$CARTELLA" --exclude='data/tts-cache' --exclude='data/models' data
 echo "Backup creato: $DEST ($(du -h "$DEST" | cut -f1))"
 
+# FreeLLMAPI (se installato): database + chiave di cifratura, in un file a parte.
+FLD="$CARTELLA/.config/FreeLLMAPI"
+if [ -f /etc/jarvis/freellmapi.env ]; then
+  FL="$BACKUP_DIR/jarvis-freellmapi-$(date +%Y%m%d-%H%M).tar.gz"
+  if [ -d "$FLD" ]; then
+    tar -czf "$FL" -C "$FLD" . -C /etc/jarvis freellmapi.env && echo "Backup FreeLLMAPI creato: $FL"
+  else
+    tar -czf "$FL" -C /etc/jarvis freellmapi.env && echo "Salvata solo la chiave di cifratura di FreeLLMAPI: $FL"
+  fi
+  ls -1t "$BACKUP_DIR"/jarvis-freellmapi-*.tar.gz 2>/dev/null | tail -n +"$((TENERE + 1))" | while read -r vecchio; do rm -f "$vecchio"; done
+fi
+
 # Elimina le copie più vecchie, tenendo le ultime $TENERE.
 ls -1t "$BACKUP_DIR"/jarvis-dati-*.tar.gz 2>/dev/null | tail -n +"$((TENERE + 1))" | while read -r vecchio; do
   rm -f "$vecchio"

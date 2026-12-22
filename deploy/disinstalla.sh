@@ -16,13 +16,13 @@ done
 serve_root "$@"
 
 dice "Fermo e tolgo i servizi"
-for s in jarvis-backup.timer jarvis-backup.service jarvis.service; do
+for s in jarvis-backup.timer jarvis-backup.service jarvis.service freellmapi.service; do
   prova_facoltativo systemctl disable --now "$s"
 done
-esegui rm -f /etc/systemd/system/jarvis.service /etc/systemd/system/jarvis-backup.service /etc/systemd/system/jarvis-backup.timer
+esegui rm -f /etc/systemd/system/jarvis.service /etc/systemd/system/jarvis-backup.service /etc/systemd/system/jarvis-backup.timer /etc/systemd/system/freellmapi.service
 esegui systemctl daemon-reload
 dice "Tolgo la porta d'ingresso nginx"
-esegui rm -f /etc/nginx/conf.d/jarvis.conf /etc/nginx/conf.d/jarvis-http.conf
+esegui rm -f /etc/nginx/conf.d/jarvis.conf /etc/nginx/conf.d/jarvis-http.conf /etc/nginx/conf.d/jarvis-freellmapi.conf
 command -v nginx >/dev/null 2>&1 && prova_facoltativo systemctl reload nginx.service
 
 dice "Cartelle"

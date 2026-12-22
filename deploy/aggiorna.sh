@@ -34,7 +34,7 @@ dice "Backup di dati e codice"
 esegui "$QUI/backup.sh"
 CODICE="$BACKUP_DIR/codice-$(date +%Y%m%d-%H%M).tar.gz"
 esegui mkdir -p "$BACKUP_DIR"
-esegui tar -czf "$CODICE" -C "$CARTELLA" --exclude=./data --exclude=./node_modules --exclude=./.venv .
+esegui tar -czf "$CODICE" -C "$CARTELLA" --exclude=./data --exclude=./node_modules --exclude=./.venv --exclude=./.config --exclude=./.npm .
 
 if [ "$SORGENTE" != "$CARTELLA" ]; then
   dice "Copio la nuova versione"

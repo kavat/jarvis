@@ -23,6 +23,7 @@
 #   --piper               voce italiana locale velocissima (~25 MB)
 #   --ollama              installa Ollama e scarica il modello (vedi --modello)
 #   --modello NOME        modello Ollama (predefinito gemma3:1b)
+#   --freellmapi          installa il cervello gratuito FreeLLMAPI sul server (contenitore Docker/Podman); il suo pannello si apre da https://server:3443
 #   --telefono            installa Bluetooth e oFono per le telefonate (vedi ARCHITECTURE.md §6.13)
 #   --senza-backup        non attiva il backup automatico giornaliero
 # ============================================================================
@@ -33,7 +34,7 @@ SORGENTE="$(cd "$QUI/.." && pwd)"
 # shellcheck source=deploy/comune.sh
 . "$QUI/comune.sh"
 
-PASSWORD=""; DOMINIO=""; EMAIL=""; PROXY=1; WHISPER=0; PIPER=0; OLLAMA=0; MODELLO="gemma3:1b"; TELEFONO=0; BACKUP=1
+PASSWORD=""; DOMINIO=""; EMAIL=""; PROXY=1; WHISPER=0; PIPER=0; OLLAMA=0; MODELLO="gemma3:1b"; TELEFONO=0; BACKUP=1; FREELLM=0; FREELLM_VERSIONE="v0.16.16"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -49,9 +50,11 @@ while [ $# -gt 0 ]; do
     --piper) PIPER=1 ;;
     --ollama) OLLAMA=1 ;;
     --modello) MODELLO="${2:?manca il modello}"; shift ;;
+    --freellmapi) FREELLM=1 ;;
+    --freellmapi-versione) FREELLM_VERSIONE="${2:?manca la versione}"; shift ;;
     --telefono) TELEFONO=1 ;;
     --senza-backup) BACKUP=0 ;;
-    -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) errore "Opzione sconosciuta: $1  (usa --help)" ;;
   esac
   shift
@@ -65,6 +68,7 @@ serve_root "$@"
 [ "$PROVA" = 1 ] && printf '\n  *** MODALITÀ PROVA: non viene eseguito né scritto nulla ***\n'
 
 # ---------------------------------------------------------------------------
+FREELLM_FATTO=0
 dice "1/9  Controllo del sistema"
 riconosci_sistema
 if [ "$FAMIGLIA" = rhel ] && [ "${OS_MAGGIORE:-0}" -lt 8 ] 2>/dev/null && [ "$OS_ID" != fedora ]; then
@@ -238,7 +242,35 @@ server {
     }
 }
 FINE_NGINX
-  if [ "$FAMIGLIA" = debian ] && [ -e /etc/nginx/sites-enabled/default ]; then
+  if [ "$FREELLM" = 1 ]; then
+  scrivi /etc/nginx/conf.d/jarvis-freellmapi.conf 644 <<FINE_NGFL
+# Pannello di FreeLLMAPI: stessa porta d'ingresso sicura di Jarvis (HTTPS + stessa password), porta 3443.
+server {
+    listen 3443 ssl;
+    listen [::]:3443 ssl;
+    server_name $NOME_HOST;
+
+    ssl_certificate     $CERT;
+    ssl_certificate_key $CHIAVE;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    auth_basic "FreeLLMAPI";
+    auth_basic_user_file $CONFIG_DIR/htpasswd;
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
+FINE_NGFL
+fi
+if [ "$FAMIGLIA" = debian ] && [ -e /etc/nginx/sites-enabled/default ]; then
     avviso "Disattivo il sito di prova di nginx (/etc/nginx/sites-enabled/default)."
     esegui rm -f /etc/nginx/sites-enabled/default
   fi
@@ -249,14 +281,20 @@ FINE_NGINX
   if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = Enforcing ]; then
     esegui setsebool -P httpd_can_network_connect 1
     command -v restorecon >/dev/null 2>&1 && esegui restorecon -R "$CONFIG_DIR"
+    if [ "$FREELLM" = 1 ]; then
+      pacchetti_facoltativi policycoreutils-python-utils
+      prova_facoltativo semanage port -a -t http_port_t -p tcp 3443
+    fi
   fi
   if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
     esegui firewall-cmd --permanent --add-service=https
+    [ "$FREELLM" != 1 ] || esegui firewall-cmd --permanent --add-port=3443/tcp
     [ -z "$DOMINIO" ] || esegui firewall-cmd --permanent --add-service=http
     esegui firewall-cmd --reload
   fi
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
     esegui ufw allow 443/tcp
+    [ "$FREELLM" != 1 ] || esegui ufw allow 3443/tcp
     [ -z "$DOMINIO" ] || esegui ufw allow 80/tcp
   fi
 else
@@ -273,6 +311,52 @@ if [ "$OLLAMA" = 1 ]; then
   fi
   esegui systemctl enable --now ollama.service
   prova_facoltativo ollama pull "$MODELLO"
+fi
+if [ "$FREELLM" = 1 ]; then
+  # FreeLLMAPI: router di AI gratuite (porta 3001, solo su questo server). Immagine ufficiale in un contenitore:
+  # Docker su Debian/Ubuntu, Podman (già nei repository) su CentOS/Rocky/Alma/Fedora: stesso comando `run`.
+  # I suoi dati stanno dove li cerca Jarvis (~/.config/FreeLLMAPI dell'utente jarvis, file freeapi.db):
+  # così Jarvis trova da solo la chiave unica, esattamente come sul Mac con l'app.
+  if [ "$FAMIGLIA" = debian ]; then RUNTIME=docker; pacchetti docker.io; else RUNTIME=podman; pacchetti podman; fi
+  prova_facoltativo systemctl enable --now docker.service
+  FL_DATI="$CARTELLA/.config/FreeLLMAPI"
+  esegui mkdir -p "$FL_DATI"
+  esegui chown -R "$UTENTE:$UTENTE" "$CARTELLA/.config"
+  if [ "$PROVA" = 1 ]; then FL_UID="UID:GID"; else FL_UID="$(id -u "$UTENTE"):$(id -g "$UTENTE")"; fi
+  if [ "$PROVA" != 1 ] && [ -f "$CONFIG_DIR/freellmapi.env" ]; then
+    ok "$CONFIG_DIR/freellmapi.env esiste già (contiene la chiave di cifratura: non lo tocco)"
+  else
+    scrivi "$CONFIG_DIR/freellmapi.env" 600 <<FINE_FL
+# Chiave che cifra le chiavi dei fornitori dentro FreeLLMAPI. SE LA PERDI devi reinserire tutte le chiavi: tienine una copia.
+ENCRYPTION_KEY=$(openssl rand -hex 32 2>/dev/null || echo cambiami)
+NODE_ENV=production
+PORT=3001
+FREEAPI_DB_PATH=/data/freeapi.db
+FINE_FL
+  fi
+  scrivi /etc/systemd/system/freellmapi.service 644 <<FINE_FS
+[Unit]
+Description=FreeLLMAPI (cervello gratuito di Jarvis)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/env $RUNTIME rm -f freellmapi
+ExecStart=/usr/bin/env $RUNTIME run --rm --name freellmapi --user $FL_UID -p 127.0.0.1:3001:3001 --env-file $CONFIG_DIR/freellmapi.env -v $FL_DATI:/data ghcr.io/tashfeenahmed/freellmapi:$FREELLM_VERSIONE
+ExecStop=/usr/bin/env $RUNTIME stop freellmapi
+
+[Install]
+WantedBy=multi-user.target
+FINE_FS
+  # Indirizzo del pannello che Jarvis mostra nella sua pagina di configurazione (raggiungibile dal tuo computer).
+  if [ "$PROXY" = 1 ] && [ "$PROVA" != 1 ] && ! grep -q '^FREELLM_DASHBOARD=' "$CONFIG_DIR/jarvis.env"; then
+    printf 'FREELLM_DASHBOARD=https://%s:3443\n' "$NOME_HOST" >>"$CONFIG_DIR/jarvis.env"
+  fi
+  esegui systemctl daemon-reload
+  esegui systemctl enable --now freellmapi.service
+  FREELLM_FATTO=1
 fi
 if [ "$TELEFONO" = 1 ]; then
   pacchetti_facoltativi bluez ofono
@@ -336,6 +420,7 @@ FINE_HTTP
        --deploy-hook "systemctl reload nginx"; then
     if [ "$PROVA" != 1 ]; then
       sed -i "s#^\([[:space:]]*ssl_certificate[[:space:]]*\).*#\1/etc/letsencrypt/live/$DOMINIO/fullchain.pem;#; s#^\([[:space:]]*ssl_certificate_key[[:space:]]*\).*#\1/etc/letsencrypt/live/$DOMINIO/privkey.pem;#" /etc/nginx/conf.d/jarvis.conf
+      [ ! -f /etc/nginx/conf.d/jarvis-freellmapi.conf ] || sed -i "s#^\([[:space:]]*ssl_certificate[[:space:]]*\).*#\1/etc/letsencrypt/live/$DOMINIO/fullchain.pem;#; s#^\([[:space:]]*ssl_certificate_key[[:space:]]*\).*#\1/etc/letsencrypt/live/$DOMINIO/privkey.pem;#" /etc/nginx/conf.d/jarvis-freellmapi.conf
       nginx -t && systemctl reload nginx
     fi
     ok "Certificato installato (si rinnova da solo)"
@@ -354,6 +439,22 @@ if [ "$PROXY" = 1 ]; then
   [ -n "$DOMINIO" ] || printf '  Il certificato è autofirmato: il browser avvisa la prima volta, scegli «Avanzate → Procedi».\n'
 else
   printf '  Dal tuo computer:  ssh -L %s:localhost:%s utente@server   poi apri  http://localhost:%s\n' "$PORTA" "$PORTA" "$PORTA"
+fi
+if [ "$FREELLM_FATTO" = 1 ]; then
+  printf '\n  CERVELLO GRATUITO (FreeLLMAPI) — una volta sola, dal tuo computer, senza tunnel:\n'
+  if [ "$PROXY" = 1 ]; then
+    printf '   1. apri  https://%s:3443   (stessa password di Jarvis)\n' "${DOMINIO:-<indirizzo-del-server>}"
+  else
+    printf '   1. (senza nginx) il pannello è solo sul server: http://127.0.0.1:3001\n'
+  fi
+  if [ "$PROVA" = 1 ]; then CODICE_SETUP="(comparirà nel log)"; else
+    sleep 6
+    CODICE_SETUP="$(journalctl -u freellmapi --no-pager 2>/dev/null | grep -i 'setup code' | tail -n1 | sed 's/^.*[Ss]etup [Cc]ode[: ]*//')"
+    [ -n "$CODICE_SETUP" ] || CODICE_SETUP="(non ancora visibile: sudo journalctl -u freellmapi | grep -i 'setup code')"
+  fi
+  printf '      il primo accesso chiede un codice di configurazione: %s\n' "$CODICE_SETUP"
+  printf '   2. in «Keys» incolla almeno una chiave gratuita (Google, Groq, Cerebras…). Fatto: Jarvis trova da solo la chiave unica,\n'
+  printf '      come sul Mac. Se così non fosse, copiala da «Unified API key» e incollala nella pagina di Jarvis.\n'
 fi
 printf '\n  Stato:       sudo %s/deploy/controlla.sh\n' "$CARTELLA"
 printf '  Log:         sudo journalctl -u jarvis -f\n'

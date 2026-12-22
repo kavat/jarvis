@@ -131,11 +131,11 @@ copia_codice() {
   esegui mkdir -p "$CARTELLA"
   if command -v rsync >/dev/null 2>&1; then
     esegui rsync -a --delete \
-      --exclude '/data' --exclude '/node_modules' --exclude '/.venv' --exclude '/.git' \
+      --exclude '/data' --exclude '/node_modules' --exclude '/.venv' --exclude '/.git' --exclude '/.config' --exclude '/.npm' \
       --exclude '__pycache__' --exclude '.DS_Store' "$sorgente"/ "$CARTELLA"/
   else
     avviso "rsync non c'è: uso tar (i file tolti dalla nuova versione resteranno)."
-    esegui sh -c "cd '$sorgente' && tar --exclude=./data --exclude=./node_modules --exclude=./.venv --exclude=./.git -cf - . | tar -xf - -C '$CARTELLA'"
+    esegui sh -c "cd '$sorgente' && tar --exclude=./data --exclude=./node_modules --exclude=./.venv --exclude=./.git --exclude=./.config --exclude=./.npm -cf - . | tar -xf - -C '$CARTELLA'"
   fi
   esegui mkdir -p "$CARTELLA/data"
   esegui chown -R "$UTENTE:$UTENTE" "$CARTELLA"
