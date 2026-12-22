@@ -201,7 +201,7 @@ if [ "$PROXY" = 1 ]; then
 
   NOME_HOST="${DOMINIO:-$(hostname 2>/dev/null || echo jarvis)}"
   IP_PRINCIPALE="$(ip_principale)"
-  INDIRIZZO="${DOMINIO:-$IP_PRINCIPALE}"   # quello che si scrive nel browser e nei link: l'IP, non il nome della macchina
+  INDIRIZZO="${DOMINIO:-$NOME_HOST.local}"   # quello che si scrive nel browser e nei link: nome.local (YouTube vuole un nome, non un IP)
   SAN="DNS:$NOME_HOST,DNS:$NOME_HOST.local,DNS:localhost,IP:127.0.0.1"
   for ip in $(hostname -I 2>/dev/null || true); do SAN="$SAN,IP:$ip"; done
 
@@ -298,6 +298,14 @@ fi
 if [ "$FAMIGLIA" = debian ] && [ -e /etc/nginx/sites-enabled/default ]; then
     avviso "Disattivo il sito di prova di nginx (/etc/nginx/sites-enabled/default)."
     esegui rm -f /etc/nginx/sites-enabled/default
+  fi
+  if [ "$SENZA_PASSWORD" = 1 ]; then
+    # Garanzia: nessuna password, neanche se è rimasta da un'installazione precedente.
+    if [ "$PROVA" = 1 ]; then printf '  [prova] toglierei ogni auth_basic da /etc/nginx/conf.d/jarvis*.conf e cancellerei htpasswd\n'
+    else
+      for f in /etc/nginx/conf.d/jarvis*.conf; do [ -f "$f" ] && sed -i '/auth_basic/d' "$f"; done
+      rm -f "$CONFIG_DIR/htpasswd" "$CONFIG_DIR/accesso.txt"
+    fi
   fi
   esegui nginx -t
   esegui systemctl enable nginx.service
@@ -439,6 +447,14 @@ esegui chmod +x "$CARTELLA"/deploy/*.sh
 dice "9/9  Avvio"
 esegui systemctl restart jarvis.service
 if [ "$PROXY" = 1 ]; then esegui systemctl restart nginx.service; fi
+if [ "$PROXY" = 1 ] && [ "$SENZA_PASSWORD" = 1 ] && [ "$PROVA" != 1 ]; then
+  for porta_https in 443 3443; do
+    [ "$porta_https" = 3443 ] && [ "$FREELLM_FATTO" != 1 ] && continue
+    if [ "$(curl -ks -o /dev/null -w '%{http_code}' "https://127.0.0.1:$porta_https/" 2>/dev/null)" = 401 ]; then
+      avviso "La porta $porta_https chiede ancora una password! Controlla: grep -rn auth_basic /etc/nginx/"
+    fi
+  done
+fi
 if attendi_jarvis; then ok "Jarvis risponde su 127.0.0.1:$PORTA"; else
   avviso "Jarvis non risponde ancora. Guarda:  sudo journalctl -u jarvis -n 50 --no-pager"
 fi

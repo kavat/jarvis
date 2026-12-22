@@ -101,9 +101,11 @@ test("--freellmapi: Docker su Debian, Podman su CentOS, pannello su 3443 senza t
 test("di serie nessuna password; --con-password la mette", opt, () => {
   const base = prova("debian12");
   assert.equal(base.status, 0, base.stderr);
-  assert.doesNotMatch(base.stdout, /htpasswd/);
+  assert.doesNotMatch(base.stdout, /scriverei .*htpasswd/);
+  assert.match(base.stdout, /toglierei ogni auth_basic/);
   const con = prova("debian12", "--con-password");
-  assert.match(con.stdout, /htpasswd/);
+  assert.match(con.stdout, /scriverei .*htpasswd/);
+  assert.doesNotMatch(con.stdout, /toglierei ogni auth_basic/);
 });
 
 test("l'aggiornamento non cancella dati di Jarvis né di FreeLLMAPI", opt, () => {

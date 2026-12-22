@@ -35,6 +35,15 @@ if [ -f /etc/systemd/system/freellmapi.service ]; then
 else
   nota "FreeLLMAPI non installato (cervello gratuito assente: usa Ollama o OpenAI, o rilancia installa.sh --freellmapi)"
 fi
+if [ -f /etc/systemd/system/freellmapi.service ]; then
+  FLDB="$CARTELLA/.config/FreeLLMAPI/freeapi.db"
+  if [ -f "$FLDB" ]; then bene "database di FreeLLMAPI trovato dove lo cerca Jarvis"
+  else male "manca $FLDB (Jarvis non può trovare la chiave da solo)  →  contenuto: $(ls "$CARTELLA/.config/FreeLLMAPI" 2>/dev/null | tr '\n' ' ')"; fi
+  STATO_FREE="$(curl -fsS "http://127.0.0.1:$PORTA/api/setup" 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const f=JSON.parse(d).free||{};console.log(`fonte=${f.source||"nessuna"} online=${f.online} chiave_ok=${f.keyOk} ai_pronte=${f.ready}`)}catch{console.log("illeggibile")}})' 2>/dev/null)"
+  nota "Jarvis → FreeLLMAPI: ${STATO_FREE:-non risponde}"
+  case "$STATO_FREE" in *"fonte=nessuna"*) male "Jarvis non ha trovato la chiave di FreeLLMAPI: incolla la «Unified API key» nella pagina di Jarvis (CONFIGURA → cervello gratis)" ;; esac
+  case "$STATO_FREE" in *"ai_pronte=0"*) nota "nessuna AI gratuita pronta: nel pannello di FreeLLMAPI, in «Keys», aggiungi almeno una chiave" ;; esac
+fi
 [ -x "$CARTELLA/.venv/bin/python" ] && bene "voce neurale (Python) installata" || nota "Python/voce neurale non installati: usa la voce del browser"
 command -v espeak-ng >/dev/null 2>&1 && bene "voce locale di riserva (espeak-ng) presente" || nota "espeak-ng assente (facoltativo)"
 if command -v ollama >/dev/null 2>&1; then
