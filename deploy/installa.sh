@@ -71,7 +71,7 @@ serve_root "$@"
 [ "$PROVA" = 1 ] && printf '\n  *** MODALITÀ PROVA: non viene eseguito né scritto nulla ***\n'
 
 # ---------------------------------------------------------------------------
-FREELLM_FATTO=0
+FREELLM_FATTO=0; CERT_NUOVO=0
 dice "1/9  Controllo del sistema"
 riconosci_sistema
 if [ "$FAMIGLIA" = rhel ] && [ "${OS_MAGGIORE:-0}" -lt 8 ] 2>/dev/null && [ "$OS_ID" != fedora ]; then
@@ -84,13 +84,16 @@ if [ "$FAMIGLIA" = debian ]; then
   esegui apt-get update -y
   pacchetti ca-certificates curl openssl rsync python3 python3-venv python3-pip
   [ "$PROXY" = 1 ] && pacchetti nginx
-  pacchetti_facoltativi espeak-ng
+  pacchetti_facoltativi espeak-ng avahi-daemon
 else
   if [ "$OS_ID" != fedora ]; then prova_facoltativo "$PKG" install -y epel-release; fi
   pacchetti ca-certificates curl openssl rsync python3 python3-pip
   [ "$PROXY" = 1 ] && pacchetti nginx
-  pacchetti_facoltativi espeak-ng
+  pacchetti_facoltativi espeak-ng avahi
 fi
+# Nome «NOMEMACCHINA.local» raggiungibile dal Mac senza configurare niente (Bonjour): serve a YouTube, che
+# in alcuni casi rifiuta di incorporare i video se la pagina è aperta da un indirizzo IP.
+prova_facoltativo systemctl enable --now avahi-daemon.service
 
 # ---------------------------------------------------------------------------
 dice "3/9  Node.js 20 o superiore"
@@ -199,16 +202,26 @@ if [ "$PROXY" = 1 ]; then
   NOME_HOST="${DOMINIO:-$(hostname 2>/dev/null || echo jarvis)}"
   IP_PRINCIPALE="$(ip_principale)"
   INDIRIZZO="${DOMINIO:-$IP_PRINCIPALE}"   # quello che si scrive nel browser e nei link: l'IP, non il nome della macchina
-  SAN="DNS:$NOME_HOST,DNS:localhost,IP:127.0.0.1"
+  SAN="DNS:$NOME_HOST,DNS:$NOME_HOST.local,DNS:localhost,IP:127.0.0.1"
   for ip in $(hostname -I 2>/dev/null || true); do SAN="$SAN,IP:$ip"; done
 
+  # Il certificato deve valere per nome, nome.local e IP attuali: se manca qualcosa (o cambia l'IP) lo rifà da solo.
+  RIFAI_CERT=1
   if [ "$PROVA" != 1 ] && [ -f "$CONFIG_DIR/tls/jarvis.crt" ]; then
-    ok "certificato già presente: lo riuso"
+    SAN_ATTUALE="$(openssl x509 -in "$CONFIG_DIR/tls/jarvis.crt" -noout -ext subjectAltName 2>/dev/null || true)"
+    RIFAI_CERT=0
+    for voce in "DNS:$NOME_HOST" "DNS:$NOME_HOST.local" "IP Address:$IP_PRINCIPALE"; do
+      case "$SAN_ATTUALE" in *"$voce"*) ;; *) RIFAI_CERT=1 ;; esac
+    done
+  fi
+  if [ "$RIFAI_CERT" = 0 ]; then
+    ok "certificato già valido per nome, nome.local e IP: lo riuso"
   else
     esegui mkdir -p "$CONFIG_DIR/tls"
     esegui openssl req -x509 -nodes -newkey rsa:2048 -days 825 -subj "/CN=$NOME_HOST" \
       -addext "subjectAltName=$SAN" -keyout "$CONFIG_DIR/tls/jarvis.key" -out "$CONFIG_DIR/tls/jarvis.crt"
     esegui chmod 600 "$CONFIG_DIR/tls/jarvis.key"
+    CERT_NUOVO=1
   fi
   CERT="$CONFIG_DIR/tls/jarvis.crt"; CHIAVE="$CONFIG_DIR/tls/jarvis.key"
 
@@ -462,12 +475,18 @@ fi
 # ---------------------------------------------------------------------------
 printf '\n%sFATTO.%s\n\n' "$NEGRETTO" "$FINE"
 if [ "$PROXY" = 1 ]; then
-  printf '  Apri:       https://%s\n' "${INDIRIZZO:-<indirizzo-del-server>}"
-  printf '  Utente:     jarvis\n'
-  if [ "$SENZA_PASSWORD" = 1 ]; then printf '  Password:   nessuna (di serie; per averla usa --con-password)\n'
-  elif [ "$PROVA" = 1 ]; then printf '  Password:   (verrà generata, salvata in %s/accesso.txt)\n' "$CONFIG_DIR"
-  else printf '  Password:   %s      (salvata in %s/accesso.txt)\n' "$PASSWORD" "$CONFIG_DIR"; fi
-  [ -n "$DOMINIO" ] || printf '  Il certificato è autofirmato: il browser avvisa la prima volta, scegli «Avanzate → Procedi».\n'
+  if [ -z "$DOMINIO" ]; then
+    printf '  Apri da qui:   https://%s.local     (consigliato: YouTube incorpora i video solo se la pagina ha un nome)\n' "$NOME_HOST"
+    printf '  oppure:        https://%s\n' "$IP_PRINCIPALE"
+    printf '  Nessuna password.\n'
+    printf '\n  Il browser avvisa che il certificato non è fidato (è un certificato creato dal server stesso).\n'
+    printf '  Per far sparire il messaggio su un dispositivo, UNA volta: copia %s/tls/jarvis.crt e rendilo attendibile\n' "$CONFIG_DIR"
+    printf '  (Mac: doppio clic → Portachiavi di sistema → Fiducia → Considera sempre attendibile).\n'
+    printf '  Con --dominio NOME --email TUA@EMAIL il certificato è vero e non serve fare nulla sui dispositivi.\n'
+  else
+    printf '  Apri: https://%s   (certificato vero, nessuna password)\n' "$DOMINIO"
+  fi
+  [ "$SENZA_PASSWORD" = 1 ] || printf '  Utente: jarvis   Password: vedi %s/accesso.txt\n' "$CONFIG_DIR"
 else
   printf '  Dal tuo computer:  ssh -L %s:localhost:%s utente@server   poi apri  http://localhost:%s\n' "$PORTA" "$PORTA" "$PORTA"
 fi
