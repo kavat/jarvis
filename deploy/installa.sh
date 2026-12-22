@@ -16,6 +16,7 @@
 #   --cartella DIR        dove installarlo (predefinita /opt/jarvis)
 #   --utente NOME         utente di sistema che lo esegue (predefinito jarvis)
 #   --password PW         password d'accesso alla pagina (altrimenti ne genera una)
+#   --con-password        metti una password (utente jarvis) davanti a Jarvis; di serie NON c'è: solo HTTPS, per reti di casa di cui ti fidi
 #   --dominio NOME        nome pubblico del server: certificato vero con Let's Encrypt (serve la porta 80 raggiungibile)
 #   --email INDIRIZZO     email per Let's Encrypt (obbligatoria con --dominio)
 #   --senza-proxy         non installa nginx: Jarvis resta solo su 127.0.0.1 (usa un tuo proxy o un tunnel SSH)
@@ -34,7 +35,7 @@ SORGENTE="$(cd "$QUI/.." && pwd)"
 # shellcheck source=deploy/comune.sh
 . "$QUI/comune.sh"
 
-PASSWORD=""; DOMINIO=""; EMAIL=""; PROXY=1; WHISPER=0; PIPER=0; OLLAMA=0; MODELLO="gemma3:1b"; TELEFONO=0; BACKUP=1; FREELLM=0; FREELLM_VERSIONE="v0.16.16"
+SENZA_PASSWORD=1; PASSWORD=""; DOMINIO=""; EMAIL=""; PROXY=1; WHISPER=0; PIPER=0; OLLAMA=0; MODELLO="gemma3:1b"; TELEFONO=0; BACKUP=1; FREELLM=0; FREELLM_VERSIONE="v0.16.16"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,10 +43,12 @@ while [ $# -gt 0 ]; do
     --porta) PORTA="${2:?manca il numero}"; shift ;;
     --cartella) CARTELLA="${2:?manca la cartella}"; shift ;;
     --utente) UTENTE="${2:?manca il nome}"; shift ;;
-    --password) PASSWORD="${2:?manca la password}"; shift ;;
+    --password) PASSWORD="${2:?manca la password}"; SENZA_PASSWORD=0; shift ;;
     --dominio) DOMINIO="${2:?manca il dominio}"; shift ;;
     --email) EMAIL="${2:?manca lemail}"; shift ;;
     --senza-proxy) PROXY=0 ;;
+    --con-password) SENZA_PASSWORD=0 ;;
+    --senza-password) SENZA_PASSWORD=1 ;;
     --whisper) WHISPER=1 ;;
     --piper) PIPER=1 ;;
     --ollama) OLLAMA=1 ;;
@@ -54,7 +57,7 @@ while [ $# -gt 0 ]; do
     --freellmapi-versione) FREELLM_VERSIONE="${2:?manca la versione}"; shift ;;
     --telefono) TELEFONO=1 ;;
     --senza-backup) BACKUP=0 ;;
-    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) errore "Opzione sconosciuta: $1  (usa --help)" ;;
   esac
   shift
@@ -179,12 +182,23 @@ esegui systemctl daemon-reload
 esegui systemctl enable jarvis.service
 
 # ---------------------------------------------------------------------------
-dice "7/9  Accesso sicuro (HTTPS + password)"
+dice "7/9  Accesso (HTTPS)"
 if [ "$PROXY" = 1 ]; then
+  if [ "$SENZA_PASSWORD" = 1 ]; then
+    AUTH_JARVIS="    # nessuna password (di serie; per averla usa --con-password)"
+    AUTH_FL="    # nessuna password (di serie; per averla usa --con-password)"
+  else
+    AUTH_JARVIS="    auth_basic \"J.A.R.V.I.S.\";
+    auth_basic_user_file $CONFIG_DIR/htpasswd;"
+    AUTH_FL="    auth_basic \"FreeLLMAPI\";
+    auth_basic_user_file $CONFIG_DIR/htpasswd;"
+  fi
   [ -n "$PASSWORD" ] || PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 16)"
   UTENTE_WEB="jarvis"
 
   NOME_HOST="${DOMINIO:-$(hostname 2>/dev/null || echo jarvis)}"
+  IP_PRINCIPALE="$(ip_principale)"
+  INDIRIZZO="${DOMINIO:-$IP_PRINCIPALE}"   # quello che si scrive nel browser e nei link: l'IP, non il nome della macchina
   SAN="DNS:$NOME_HOST,DNS:localhost,IP:127.0.0.1"
   for ip in $(hostname -I 2>/dev/null || true); do SAN="$SAN,IP:$ip"; done
 
@@ -201,7 +215,9 @@ if [ "$PROXY" = 1 ]; then
   # Utente con cui nginx legge il file delle password (www-data su Debian, nginx su Red Hat).
   NG_UTENTE="$(sed -n 's/^[[:space:]]*user[[:space:]]\{1,\}\([A-Za-z0-9_-]\{1,\}\).*/\1/p' /etc/nginx/nginx.conf 2>/dev/null | head -n1)"
   [ -n "$NG_UTENTE" ] || NG_UTENTE="root"
-  if [ "$PROVA" = 1 ]; then
+  if [ "$SENZA_PASSWORD" = 1 ]; then
+    ok "nessuna password richiesta (di serie; per averla usa --con-password)"
+  elif [ "$PROVA" = 1 ]; then
     printf '  [prova] scriverei %s/htpasswd (utente %s)\n' "$CONFIG_DIR" "$UTENTE_WEB"
   else
     HASH="$(printf '%s' "$PASSWORD" | openssl passwd -apr1 -stdin)"
@@ -222,9 +238,7 @@ server {
     ssl_certificate_key $CHIAVE;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    auth_basic "J.A.R.V.I.S.";
-    auth_basic_user_file $CONFIG_DIR/htpasswd;
-
+$AUTH_JARVIS
     client_max_body_size 25m;   # frasi registrate per il riconoscimento vocale locale
 
     location / {
@@ -254,9 +268,7 @@ server {
     ssl_certificate_key $CHIAVE;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    auth_basic "FreeLLMAPI";
-    auth_basic_user_file $CONFIG_DIR/htpasswd;
-
+$AUTH_FL
     location / {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
@@ -368,8 +380,9 @@ ExecStop=/usr/bin/env $RUNTIME stop freellmapi
 WantedBy=multi-user.target
 FINE_FS
   # Indirizzo del pannello che Jarvis mostra nella sua pagina di configurazione (raggiungibile dal tuo computer).
-  if [ "$PROXY" = 1 ] && [ "$PROVA" != 1 ] && ! grep -q '^FREELLM_DASHBOARD=' "$CONFIG_DIR/jarvis.env"; then
-    printf 'FREELLM_DASHBOARD=https://%s:3443\n' "$NOME_HOST" >>"$CONFIG_DIR/jarvis.env"
+  if [ "$PROXY" = 1 ] && [ "$PROVA" != 1 ]; then
+    sed -i '/^FREELLM_DASHBOARD=/d' "$CONFIG_DIR/jarvis.env"
+    printf 'FREELLM_DASHBOARD=https://%s:3443\n' "$INDIRIZZO" >>"$CONFIG_DIR/jarvis.env"
   fi
   esegui systemctl daemon-reload
   esegui systemctl enable --now freellmapi.service
@@ -449,9 +462,10 @@ fi
 # ---------------------------------------------------------------------------
 printf '\n%sFATTO.%s\n\n' "$NEGRETTO" "$FINE"
 if [ "$PROXY" = 1 ]; then
-  printf '  Apri:       https://%s\n' "${DOMINIO:-<indirizzo-del-server>}"
+  printf '  Apri:       https://%s\n' "${INDIRIZZO:-<indirizzo-del-server>}"
   printf '  Utente:     jarvis\n'
-  if [ "$PROVA" = 1 ]; then printf '  Password:   (verrà generata, salvata in %s/accesso.txt)\n' "$CONFIG_DIR"
+  if [ "$SENZA_PASSWORD" = 1 ]; then printf '  Password:   nessuna (di serie; per averla usa --con-password)\n'
+  elif [ "$PROVA" = 1 ]; then printf '  Password:   (verrà generata, salvata in %s/accesso.txt)\n' "$CONFIG_DIR"
   else printf '  Password:   %s      (salvata in %s/accesso.txt)\n' "$PASSWORD" "$CONFIG_DIR"; fi
   [ -n "$DOMINIO" ] || printf '  Il certificato è autofirmato: il browser avvisa la prima volta, scegli «Avanzate → Procedi».\n'
 else
@@ -460,7 +474,7 @@ fi
 if [ "$FREELLM_FATTO" = 1 ]; then
   printf '\n  CERVELLO GRATUITO (FreeLLMAPI) — una volta sola, dal tuo computer, senza tunnel:\n'
   if [ "$PROXY" = 1 ]; then
-    printf '   1. apri  https://%s:3443   (stessa password di Jarvis)\n' "${DOMINIO:-<indirizzo-del-server>}"
+    printf '   1. apri  https://%s:3443   (come Jarvis)\n' "${INDIRIZZO:-<indirizzo-del-server>}"
   else
     printf '   1. (senza nginx) il pannello è solo sul server: http://127.0.0.1:3001\n'
   fi

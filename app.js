@@ -397,6 +397,20 @@ function speak(text, meta = {}) {
   return text;
 }
 
+let micErrore = ""; // Perché il microfono non parte (testo per l'utente), se non parte
+
+/** Traduce l'errore del microfono in una frase che dice cosa fare. */
+function spiegaErroreMic(err) {
+  const nome = err?.name || "";
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    return `Il browser blocca il microfono perché questa pagina non è «sicura» (${location.protocol}//${location.host}). Apri Jarvis con https:// e un certificato di cui il browser si fida, oppure da http://localhost.`;
+  }
+  if (nome === "NotAllowedError" || nome === "SecurityError") return "Il permesso del microfono è negato: clicca sul lucchetto accanto all'indirizzo, consenti il microfono e ricarica la pagina.";
+  if (nome === "NotFoundError" || nome === "OverconstrainedError") return "Il browser non trova nessun microfono: collegane uno o scegli quello giusto nelle impostazioni del browser.";
+  if (nome === "NotReadableError") return "Il microfono è usato da un'altra app: chiudila e ricarica la pagina.";
+  return `Il microfono non parte (${err?.message || nome || "errore sconosciuto"}).`;
+}
+
 /**
  * Aggiorna l'indicatore del microfono in basso a sinistra: dice a colpo d'occhio se Jarvis ti sente.
  *   IN ASCOLTO   = sveglio, microfono aperto: puoi parlare
@@ -410,7 +424,7 @@ function aggiornaIndicatoreMic() {
   if (!el) return;
   let stato, testo;
   if (inChiamata) [stato, testo] = ["chiamata", "IN CHIAMATA · NON ASCOLTO"];
-  else if (!ears.stream && ears.engine !== "browser") [stato, testo] = ["spento", "MIC NON ATTIVO"];
+  else if (!ears.stream && ears.engine !== "browser") [stato, testo] = ["spento", micErrore ? "MIC BLOCCATO · VEDI AVVISO" : "MIC NON ATTIVO"];
   else if (ears.paused) [stato, testo] = ["spento", "MIC IN PAUSA"];
   else if (ears.muted || speaking || mouth.busy) [stato, testo] = ["parla", "STO PARLANDO"];
   else if (awake && !sleeping) [stato, testo] = ["ascolto", "IN ASCOLTO"];
@@ -1543,6 +1557,8 @@ async function avviaAscolto() {
     await ears?.start?.();
   } catch (err) {
     debug("debugError", `MIC: ${err?.message || err}`);
+    micErrore = spiegaErroreMic(err);
+    showReply(micErrore);
   }
   if (audioCtx?.state === "suspended") {
     // Il browser non ha ancora concesso l'audio: basta toccare un tasto o cliccare una volta.

@@ -98,6 +98,14 @@ test("--freellmapi: Docker su Debian, Podman su CentOS, pannello su 3443 senza t
   assert.doesNotMatch(prova("debian12").stdout, /freellmapi\.service/);
 });
 
+test("di serie nessuna password; --con-password la mette", opt, () => {
+  const base = prova("debian12");
+  assert.equal(base.status, 0, base.stderr);
+  assert.doesNotMatch(base.stdout, /htpasswd/);
+  const con = prova("debian12", "--con-password");
+  assert.match(con.stdout, /htpasswd/);
+});
+
 test("l'aggiornamento non cancella dati di Jarvis né di FreeLLMAPI", opt, () => {
   const r = prova("debian12");
   assert.match(r.stdout, /--exclude \/data/);

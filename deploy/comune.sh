@@ -140,3 +140,14 @@ copia_codice() {
   esegui mkdir -p "$CARTELLA/data"
   esegui chown -R "$UTENTE:$UTENTE" "$CARTELLA"
 }
+
+# Indirizzo IP principale del server (quello che usa per uscire in rete), non il nome della macchina.
+ip_principale() {
+  local ip=""
+  if command -v ip >/dev/null 2>&1; then
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+  fi
+  [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$ip" ] || ip="127.0.0.1"
+  printf '%s' "$ip"
+}

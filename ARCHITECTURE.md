@@ -757,15 +757,15 @@ Opzioni utili: `--freellmapi` (cervello gratuito, pannello su :3443), `--ollama`
 
 Cosa fa, in ordine:
 
-1. riconosce il sistema; 2. installa i pacchetti (Python 3 + venv, nginx, openssl, rsync, espeak-ng); 3. se Node è assente o più vecchio della 20 (su Debian 12 c'è la 18) installa la **22 dal repository ufficiale NodeSource**; 4. crea l'utente di sistema `jarvis` e copia il codice in `/opt/jarvis`; 5. esegue `setup.mjs` come quell'utente (moduli, ambiente Python, voce); 6. scrive `/etc/jarvis/jarvis.env` e il servizio systemd `jarvis.service`; 7. mette davanti **nginx con HTTPS e password**; 8. attiva il backup notturno; 9. avvia e controlla che risponda.
+1. riconosce il sistema; 2. installa i pacchetti (Python 3 + venv, nginx, openssl, rsync, espeak-ng); 3. se Node è assente o più vecchio della 20 (su Debian 12 c'è la 18) installa la **22 dal repository ufficiale NodeSource**; 4. crea l'utente di sistema `jarvis` e copia il codice in `/opt/jarvis`; 5. esegue `setup.mjs` come quell'utente (moduli, ambiente Python, voce); 6. scrive `/etc/jarvis/jarvis.env` e il servizio systemd `jarvis.service`; 7. mette davanti **nginx con HTTPS** (la password è facoltativa: `--con-password`); 8. attiva il backup notturno; 9. avvia e controlla che risponda.
 
 Si può rilanciare quando vuoi: aggiorna il codice e **non tocca mai `data/`** né `/etc/jarvis/jarvis.env`.
 
 ### 16.2 Come si raggiunge
 
-- Jarvis ascolta solo su `127.0.0.1:4173`; da fuori si entra da **nginx** su `https://indirizzo-del-server` con utente `jarvis` e la password che lo script mostra alla fine (salvata in `/etc/jarvis/accesso.txt`, leggibile solo da root).
+- Jarvis ascolta solo su `127.0.0.1:4173`; da fuori si entra da **nginx** su `https://indirizzo-del-server` (porta 443, **non** 4173: quella parla solo HTTP). **Di serie non c'è password**: va bene su una rete di casa di cui ti fidi, e **non** si apre mai la 443 verso internet. Con `--con-password` nginx chiede utente `jarvis` e una password generata (in `/etc/jarvis/accesso.txt`). Per toglierla o metterla a mano: cancella/aggiungi le righe `auth_basic` in `/etc/nginx/conf.d/jarvis*.conf` e `sudo systemctl reload nginx`.
 - **Perché HTTPS:** il browser concede il microfono solo su `localhost` o su HTTPS. Con il certificato autofirmato (predefinito) il browser avvisa la prima volta: «Avanzate → Procedi». Con `--dominio` il certificato è vero e si rinnova da solo.
-- **Perché la password:** Jarvis non ha un'autenticazione propria (vedi §13); finché non l'avrà, la protezione è quella di nginx. Non aprire mai la porta 4173 direttamente: resta su `127.0.0.1`.
+- **Senza password chiunque in rete può usare Jarvis** (memoria, chiavi inserite, configurazione): Jarvis non ha un'autenticazione propria (vedi §13). Non aprire mai la porta 4173 direttamente: resta su `127.0.0.1`.
 - **Senza nginx** (`--senza-proxy`): `ssh -L 4173:localhost:4173 utente@server` e poi `http://localhost:4173` sul tuo computer: il microfono funziona perché per il browser è `localhost`.
 - Le risposte arrivano a pezzi (streaming): nginx ha `proxy_buffering off`, se metti un tuo proxy fai lo stesso.
 
@@ -790,7 +790,7 @@ Per provare gli script senza installare niente: `npm test` (controlla la sintass
 2. **Telefonate:** su un server l'audio della chiamata passa dal Bluetooth/scheda audio **del server**, non dal tuo browser. Hanno senso solo se il server sta in casa con casse e microfono collegati. `--telefono` installa Bluetooth e oFono; la configurazione è in §6.13 e va provata sul campo (`npm run telefono:diagnosi`). Su CentOS/Rocky oFono può non essere nei repository.
 3. **FreeLLMAPI (cervello gratuito)**: sul Mac è l'app desktop; sul server si installa con `--freellmapi` come servizio `freellmapi.service` (immagine ufficiale `ghcr.io/tashfeenahmed/freellmapi`; Docker su Debian/Ubuntu, Podman su CentOS/Rocky/Alma), **tutto sul server**, senza tunnel:
    - il router sta su `127.0.0.1:3001` e Jarvis lo trova da solo, come sul Mac: il suo database sta in `/opt/jarvis/.config/FreeLLMAPI/freeapi.db`, proprio dove `cervello-gratis.mjs` cerca la chiave unica per l'utente `jarvis`;
-   - il **pannello** si apre dal tuo computer su `https://indirizzo-del-server:3443` (stessa password di Jarvis, stesso certificato; nginx fa da porta d'ingresso). La pagina di configurazione di Jarvis lo linka grazie a `FREELLM_DASHBOARD` in `/etc/jarvis/jarvis.env`;
+   - il **pannello** si apre dal tuo computer su `https://indirizzo-del-server:3443` (stesso certificato e stesse regole di Jarvis; nginx fa da porta d'ingresso). La pagina di configurazione di Jarvis lo linka grazie a `FREELLM_DASHBOARD` in `/etc/jarvis/jarvis.env`;
    - **una volta sola**: apri il pannello, inserisci il codice di configurazione (lo script lo stampa alla fine; altrimenti `sudo journalctl -u freellmapi | grep -i "setup code"`) e in *Keys* aggiungi almeno una chiave gratuita. Come sul Mac, le chiavi dei fornitori vanno inserite da te: nessun servizio gratuito si può attivare al posto tuo;
    - la chiave di cifratura sta in `/etc/jarvis/freellmapi.env` ed è nel backup notturno: **non perderla**;
    - *da verificare sul server vero:* che il contenitore, avviato con l'utente `jarvis`, scriva il database in `/data/freeapi.db` e che il nome del file `unified_api_key` sia quello atteso. Se Jarvis non trova la chiave, copia la «Unified API key» dal pannello e incollala nella pagina di Jarvis.

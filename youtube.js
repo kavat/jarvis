@@ -12,7 +12,7 @@
 // ============================================================================
 
 const ID_FINESTRA = "video-youtube";
-const ERRORI_NON_INCORPORABILE = [2, 5, 100, 101, 150, 153];
+const ERRORI_NON_INCORPORABILE = [2, 5, 100, 101, 150, 152, 153];
 
 let promessaApi = null;
 function caricaApi() {
@@ -161,8 +161,14 @@ export class YouTubePlayer {
   }
 
   suErrore(codice) {
+    this.ultimoErrore = codice;
     if (!ERRORI_NON_INCORPORABILE.includes(codice)) return;
-    if (!this.prossimo()) this.onMessage?.("Nessun risultato si può riprodurre qui.");
+    if (!this.prossimo()) {
+      const suggerimento = codice === 153 || codice === 152
+        ? " Di solito succede quando la pagina è aperta da un indirizzo IP: prova da un nome (es. jarvis.local) o con un certificato HTTPS fidato."
+        : "";
+      this.onMessage?.(`Nessun risultato si può riprodurre qui (errore YouTube ${codice}).${suggerimento}`);
+    }
   }
 
   /** Passa al risultato successivo. Restituisce false se non ce ne sono altri. */
