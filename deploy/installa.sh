@@ -317,8 +317,25 @@ if [ "$FREELLM" = 1 ]; then
   # Docker su Debian/Ubuntu, Podman (già nei repository) su CentOS/Rocky/Alma/Fedora: stesso comando `run`.
   # I suoi dati stanno dove li cerca Jarvis (~/.config/FreeLLMAPI dell'utente jarvis, file freeapi.db):
   # così Jarvis trova da solo la chiave unica, esattamente come sul Mac con l'app.
-  if [ "$FAMIGLIA" = debian ]; then RUNTIME=docker; pacchetti docker.io; else RUNTIME=podman; pacchetti podman; fi
-  prova_facoltativo systemctl enable --now docker.service
+  # Si usa quello che c'è già (Docker anche ufficiale «docker-ce», o Podman). Se manca tutto:
+  # Debian/Ubuntu → docker.io, tranne quando è già installato containerd.io (di Docker ufficiale), che va in
+  # conflitto con docker.io: allora si usa Podman, che non c'entra con containerd. Red Hat → Podman.
+  RUNTIME=""
+  if command -v docker >/dev/null 2>&1; then RUNTIME=docker; ok "Docker già presente: lo uso"
+  elif command -v podman >/dev/null 2>&1; then RUNTIME=podman; ok "Podman già presente: lo uso"
+  elif [ "$FAMIGLIA" = debian ] && [ "$PROVA" != 1 ] && dpkg -s containerd.io >/dev/null 2>&1; then
+    avviso "C'è containerd.io (Docker ufficiale) ma non il comando docker: uso Podman per non creare conflitti."
+    pacchetti podman && RUNTIME=podman || avviso "Podman non installato."
+  elif [ "$FAMIGLIA" = debian ]; then pacchetti docker.io && RUNTIME=docker || avviso "Docker non installato."
+  else pacchetti podman && RUNTIME=podman || avviso "Podman non installato."; fi
+  if [ "$PROVA" = 1 ] && [ -z "$RUNTIME" ]; then RUNTIME=docker; fi
+  if [ -z "$RUNTIME" ]; then
+    avviso "FreeLLMAPI saltato: nessun Docker/Podman utilizzabile. Il resto dell'installazione continua. Risolvi e rilancia con --freellmapi."
+    FREELLM=0
+  fi
+fi
+if [ "$FREELLM" = 1 ]; then
+  [ "$RUNTIME" != docker ] || prova_facoltativo systemctl enable --now docker.service
   FL_DATI="$CARTELLA/.config/FreeLLMAPI"
   esegui mkdir -p "$FL_DATI"
   esegui chown -R "$UTENTE:$UTENTE" "$CARTELLA/.config"

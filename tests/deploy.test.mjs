@@ -85,7 +85,7 @@ test("--prova stampa i passi e non crea la cartella di installazione", opt, () =
 test("--freellmapi: Docker su Debian, Podman su CentOS, pannello su 3443 senza tunnel, chiave trovata da Jarvis", opt, () => {
   const d = prova("debian12", "--freellmapi");
   assert.equal(d.status, 0, d.stderr);
-  assert.match(d.stdout, /docker\.io/);
+  assert.match(d.stdout, /docker\.io|Docker già presente/);
   assert.match(d.stdout, /freellmapi\.service/);
   assert.match(d.stdout, /jarvis-freellmapi\.conf/);
   assert.match(d.stdout, /:3443/);
@@ -93,7 +93,7 @@ test("--freellmapi: Docker su Debian, Podman su CentOS, pannello su 3443 senza t
   assert.doesNotMatch(d.stdout, /ssh -N|tunnel SSH/);
   const c = prova("centos9", "--freellmapi");
   assert.equal(c.status, 0, c.stderr);
-  assert.match(c.stdout, /dnf install -y podman/);
+  assert.match(c.stdout, /dnf install -y podman|Podman già presente|Docker già presente/);
   assert.doesNotMatch(c.stdout, /docker\.io/);
   assert.doesNotMatch(prova("debian12").stdout, /freellmapi\.service/);
 });
