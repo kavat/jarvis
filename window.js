@@ -169,6 +169,23 @@ function injectWindowStyles() {
     body[data-theme="sauron"] .holo-win-body textarea {
       border-color: rgba(255, 106, 26, 0.28);
     }
+    /* Finestra con un video: niente margini, il video riempie tutto il corpo */
+    .holo-win-body.media {
+      padding: 0;
+      overflow: hidden;
+      white-space: normal;
+      background: #000;
+    }
+    .holo-win-body.media iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+    }
+    /* Mentre si trascina o ridimensiona, il video non deve "rubare" il mouse alla finestra */
+    #holoWindowsLayer.busy iframe {
+      pointer-events: none;
+    }
     /* Maniglia angolo in basso a destra per ridimensionare tenendo il pinch */
     .holo-win-corner {
       position: absolute;
@@ -233,7 +250,8 @@ export class HoloWindowManager {
   }
 
   serializeState() {
-    return [...this.windows.values()].map((win) => {
+    // Le finestre video non si salvano: dopo un riavvio non c'è nulla da riprodurre.
+    return [...this.windows.values()].filter((win) => !win.media).map((win) => {
       const rect = win.el.getBoundingClientRect();
       return {
         id: win.id,
@@ -342,6 +360,8 @@ export class HoloWindowManager {
     width = 340,
     height = 220,
     zIndex,
+    media = false,   // true: finestra per un video (il chiamante riempie il corpo con un iframe)
+    onClose = null,  // funzione chiamata quando la finestra si chiude (serve a fermare il video)
     _silent = false,
     _skipSave = false,
   } = {}) {
@@ -392,8 +412,10 @@ export class HoloWindowManager {
     el.querySelector(".holo-win-title").textContent = title;
 
     const bodyEl = el.querySelector(".holo-win-body");
-    const ta = editable ? document.createElement("textarea") : null;
-    if (editable && ta) {
+    const ta = editable && !media ? document.createElement("textarea") : null;
+    if (media) {
+      bodyEl.classList.add("media");
+    } else if (editable && ta) {
       ta.placeholder = "Scrivi o detta appunti…";
       ta.value = content;
       ta.addEventListener("input", () => this.saveState());
@@ -402,7 +424,7 @@ export class HoloWindowManager {
       bodyEl.textContent = content || "Scheda attiva. Pinch per spostare, + / − per scalare, ⌟ per ridimensionare, × per chiudere.";
     }
 
-    const winObj = { id, tag, title, editable, el, x: posX, y: posY, width: winW, height: winH };
+    const winObj = { id, tag, title, editable, media, onClose, bodyEl, el, x: posX, y: posY, width: winW, height: winH };
     this.windows.set(id, winObj);
     this.layer.appendChild(el);
 
@@ -444,8 +466,17 @@ export class HoloWindowManager {
     el.querySelector(".holo-win-close").addEventListener("click", () => this.close(id));
 
     if (!_silent) this.onSound?.("open");
-    if (!_skipSave) this.saveState({ immediateServer: true });
+    if (!_skipSave && !media) this.saveState({ immediateServer: true });
     return winObj;
+  }
+
+  /** Cambia il titolo mostrato nell'intestazione di una finestra. */
+  setTitle(id, title) {
+    const win = this.windows.get(id);
+    if (!win) return;
+    win.title = String(title || "").slice(0, 120);
+    const el = win.el.querySelector(".holo-win-title");
+    if (el) el.textContent = win.title;
   }
 
   setSize(id, width, height) {
@@ -497,8 +528,12 @@ export class HoloWindowManager {
     if (this.grabbed?.id === id) this.grabbed = null;
     if (this.resizing?.id === id) this.resizing = null;
     if (this.lastControl?.winId === id) this.lastControl = null;
+    try {
+      win.onClose?.(); // es. ferma il video
+    } catch {}
     win.el.remove();
     this.windows.delete(id);
+    this.layer.classList.remove("busy");
     this.saveState({ immediateServer: true });
     this.onSound?.("close");
   }
@@ -537,6 +572,7 @@ export class HoloWindowManager {
     if (!win) return;
     this.focus(id, { save: false });
     win.el.classList.add("grabbed");
+    this.layer.classList.add("busy");
     this.grabbed = {
       id,
       offsetX: pointerX - win.x,
@@ -560,6 +596,7 @@ export class HoloWindowManager {
     if (!this.grabbed) return;
     const win = this.windows.get(this.grabbed.id);
     win?.el.classList.remove("grabbed");
+    this.layer.classList.remove("busy");
     this.grabbed = null;
     this.saveState({ immediateServer: true });
     this.onSound?.("drop");
@@ -571,6 +608,7 @@ export class HoloWindowManager {
     this.focus(id, { save: false });
     const rect = win.el.getBoundingClientRect();
     win.el.classList.add("resizing");
+    this.layer.classList.add("busy");
     this.resizing = {
       id,
       startX: pointerX,
@@ -592,6 +630,7 @@ export class HoloWindowManager {
     if (!this.resizing) return;
     const win = this.windows.get(this.resizing.id);
     win?.el.classList.remove("resizing");
+    this.layer.classList.remove("busy");
     this.resizing = null;
     this.saveState({ immediateServer: true });
     this.onSound?.("drop");

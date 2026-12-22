@@ -121,12 +121,16 @@ export class Mouth {
 
   // Chiama /api/tts e decodifica il buffer audio; in caso di errore restituisce null per usare il browser
   rawAudio(text, quality, theme = currentTheme()) {
-    return fetch("/api/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, quality, theme }),
-    })
-      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`TTS ${r.status}`))))
+    const chiama = () =>
+      fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, quality, theme }),
+        signal: AbortSignal.timeout(30000), // se il server non risponde, si passa alla voce del browser
+      }).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`TTS ${r.status}`))));
+    // Il servizio gratuito ogni tanto inciampa: un secondo tentativo evita di cambiare voce a metà discorso.
+    return chiama()
+      .catch(() => new Promise((ok) => setTimeout(ok, 400)).then(chiama))
       .then((buf) => audioCtx.decodeAudioData(buf))
       .catch((e) => {
         console.warn("[voice] TTS neurale non disponibile, uso la voce del browser", e);
@@ -168,7 +172,10 @@ export class Mouth {
     const buffer = await item.audio;
     if (gen !== this.generation) return;
 
-    if (audioCtx.state !== "running") await audioCtx.resume().catch(() => {});
+    // Se il browser non riattiva l'audio entro 3 secondi si prosegue comunque.
+    if (audioCtx.state !== "running") {
+      await Promise.race([audioCtx.resume(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
+    }
 
     if (buffer) {
       const src = audioCtx.createBufferSource();
@@ -213,8 +220,11 @@ export class Mouth {
 
       item.src = src;
       this.onSentence?.(item.text, dur, item.meta);
+      this.armaWatchdog(item, gen, dur * 1000 + 3000);
       src.onended = () => {
-        if (gen === this.generation) this.finish();
+        // Si conclude solo se questa frase è ancora quella in riproduzione
+        // (il "cane da guardia" potrebbe averla già chiusa).
+        if (gen === this.generation && this.playing === item) this.finish();
       };
       src.start();
     } else {
@@ -223,8 +233,28 @@ export class Mouth {
   }
 
   finish() {
+    clearTimeout(this.playing?.timer);
     this.playing = null;
     this.next();
+  }
+
+  // Rete di sicurezza ("cane da guardia"): se la fine di una frase non viene mai
+  // segnalata (succede con la voce del browser), dopo `ms` millisecondi si passa
+  // alla frase successiva. Senza, Jarvis resterebbe bloccato su "PARLA".
+  armaWatchdog(item, gen, ms) {
+    clearTimeout(item.timer);
+    item.timer = setTimeout(() => {
+      if (gen !== this.generation || this.playing !== item) return;
+      console.warn("[voice] fine frase non segnalata: passo alla successiva");
+      try {
+        item.src?.stop();
+      } catch {}
+      try {
+        speechSynthesis.cancel();
+      } catch {}
+      this.fake = false;
+      this.finish();
+    }, ms);
   }
 
   // Fallback su sintesi vocale integrata nel browser (SpeechSynthesis)
@@ -243,9 +273,14 @@ export class Mouth {
     }
     if (!u.voice) {
       const itVoices = voices.filter((v) => v.lang.startsWith("it"));
+      // La voce di riserva deve restare maschile: prima i nomi maschili noti, mai quelli femminili.
+      const maschile = /diego|giuseppe|cosimo|luca|male(?!.*female)|uomo|maschi/i;
+      const femminile = /alice|elsa|isabella|federica|paola|carla|silvia|female|donna/i;
       u.voice =
-        itVoices.find((v) => /natural|online|neural/i.test(v.name) && /diego|giuseppe|male|uomo/i.test(v.name)) ||
+        itVoices.find((v) => /natural|online|neural/i.test(v.name) && maschile.test(v.name)) ||
+        itVoices.find((v) => maschile.test(v.name) && !femminile.test(v.name)) ||
         itVoices.find((v) => /natural|online|neural/i.test(v.name)) ||
+        itVoices.find((v) => !femminile.test(v.name) && /natural|online|neural/i.test(v.name)) ||
         itVoices.find((v) => /google/i.test(v.name)) ||
         itVoices[0] ||
         null;
@@ -254,7 +289,9 @@ export class Mouth {
     const est = item.text.split(/\s+/).length / 2.6;
     this.onSentence?.(item.text, est, item.meta);
     this.fake = true;
+    this.armaWatchdog(item, gen, est * 2000 + 5000);
     const done = () => {
+      if (this.playing !== item) return; // frase già chiusa (dal cane da guardia o da stop)
       this.fake = false;
       if (gen === this.generation) this.finish();
     };
@@ -268,6 +305,7 @@ export class Mouth {
     this.generation++;
     this.queue.length = 0;
     this.open = false;
+    clearTimeout(this.playing?.timer);
     try {
       this.playing?.src?.stop();
     } catch {}

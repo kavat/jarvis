@@ -1,7 +1,9 @@
 // JARVIS-MEMORIA.md: la memoria di Jarvis in un file di testo che puoi aprire e modificare.
 // Jarvis lo rilegge prima di ogni risposta, quindi qualunque AI stia usando in quel momento
 // (e anche dopo un riavvio) sa chi sei e riparte dal punto in cui eravate rimasti.
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+// Scrittura "a prova di guasto": mai un file di memoria a metà (vedi lib/scrittura.mjs)
+import { scriviFileSicuro } from "./lib/scrittura.mjs";
 
 const H_ME = "## Cosa so di te";
 const H_NOW = "## Di cosa stavamo parlando";
@@ -45,7 +47,7 @@ ${c.now || "_Nessuna conversazione ancora._"}
 ${H_BRAIN}
 ${c.brains.length ? c.brains.map((b) => `- ${b}`).join("\n") : "- (nessuno ancora)"}
 `;
-    await writeFile(file, md);
+    await scriviFileSicuro(file, md);
   }
 
   return {

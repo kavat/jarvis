@@ -117,15 +117,6 @@ body[data-mode="sleep"] #hint { opacity: 1; }
 .mic { width: 120px; height: 1px; background: var(--line); margin-top: 8px; }
 .mic i { display: block; height: 100%; background: #fff; box-shadow: 0 0 6px #fff; transform: scaleX(0); transition: transform 0.08s linear; }
 
-/* ---------- gate iniziale ---------- */
-#gate { position: fixed; inset: 0; display: grid; place-items: center; background: #000; cursor: pointer; transition: opacity 1.2s var(--ease); z-index: 20; }
-#gate.hide { opacity: 0; pointer-events: none; }
-.gate-inner { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
-.gate-ring { width: 74px; height: 74px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.5); border-top-color: transparent; animation: spin 2.4s linear infinite; margin-bottom: 14px; box-shadow: 0 0 40px rgba(255, 255, 255, 0.12); }
-.gate-inner b { font-weight: 300; font-size: 22px; letter-spacing: 0.6em; margin-right: -0.6em; }
-.gate-inner span { font-size: 10px; letter-spacing: 0.4em; color: #fff; }
-.gate-inner small { font-size: 11px; color: var(--dim); }
-body #gate { cursor: pointer; }
 
 /* ---------- controlli ---------- */
 #controls { position: fixed; right: 40px; top: 84px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; opacity: 0; transition: opacity 0.4s; z-index: 10; }
@@ -263,3 +254,15 @@ body[data-theme="sauron"] .choice input:checked + span {
   border-color: rgba(255, 140, 0, 0.6);
   box-shadow: 0 0 16px rgba(255, 90, 0, 0.25);
 }
+
+/* ---------- indicatore microfono ---------- */
+#micState { position: fixed; left: 18px; bottom: 16px; display: flex; align-items: center; gap: 10px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: rgba(0, 0, 0, 0.45); font-size: 9px; letter-spacing: 0.3em; color: var(--dim); pointer-events: none; z-index: 5; transition: color 0.3s, border-color 0.3s; }
+#micState i { width: 8px; height: 8px; border-radius: 50%; border: 1px solid currentColor; transition: background 0.2s, box-shadow 0.2s; }
+#micState[data-stato="ascolto"] { color: #fff; border-color: rgba(255, 255, 255, 0.5); }
+#micState[data-stato="ascolto"] i { background: #fff; box-shadow: 0 0 8px #fff; animation: micPulsa 1.4s ease-in-out infinite; }
+#micState[data-stato="attesa"] i { background: currentColor; opacity: 0.6; }
+#micState[data-stato="parla"] i { background: transparent; }
+#micState[data-stato="spento"], #micState[data-stato="chiamata"] { color: #ff6b6b; border-color: rgba(255, 107, 107, 0.5); }
+#micState[data-stato="spento"] i, #micState[data-stato="chiamata"] i { background: #ff6b6b; }
+#micState.sentito i { box-shadow: 0 0 14px 3px #fff; }
+@keyframes micPulsa { 50% { opacity: 0.35; } }

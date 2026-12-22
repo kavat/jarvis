@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# ============================================================================
+# deploy/controlla.sh — «sta funzionando tutto?»  (non modifica niente)
+# ============================================================================
+CARTELLA="${CARTELLA:-/opt/jarvis}"
+CONFIG_DIR="${CONFIG_DIR:-/etc/jarvis}"
+PORTA="$(sed -n 's/^PORT=//p' "$CONFIG_DIR/jarvis.env" 2>/dev/null | head -n1)"
+PORTA="${PORTA:-4173}"
+PROBLEMI=0
+bene()  { printf '  ✓ %s\n' "$*"; }
+male()  { printf '  ✗ %s\n' "$*"; PROBLEMI=$((PROBLEMI + 1)); }
+nota()  { printf '  · %s\n' "$*"; }
+
+echo "Controllo di J.A.R.V.I.S."
+systemctl is-active --quiet jarvis.service && bene "servizio jarvis attivo" || male "servizio jarvis NON attivo  →  sudo journalctl -u jarvis -n 50"
+systemctl is-enabled --quiet jarvis.service 2>/dev/null && bene "parte da solo all'avvio del server" || male "non è abilitato all'avvio  →  sudo systemctl enable jarvis"
+if curl -fsS -o /dev/null "http://127.0.0.1:$PORTA/" 2>/dev/null; then bene "risponde su 127.0.0.1:$PORTA"; else male "non risponde su 127.0.0.1:$PORTA"; fi
+
+if command -v nginx >/dev/null 2>&1 && [ -f /etc/nginx/conf.d/jarvis.conf ]; then
+  systemctl is-active --quiet nginx.service && bene "nginx (porta d'ingresso HTTPS) attivo" || male "nginx NON attivo  →  sudo systemctl status nginx"
+  CODICE="$(curl -k -s -o /dev/null -w '%{http_code}' https://127.0.0.1/ 2>/dev/null)"
+  case "$CODICE" in
+    401) bene "HTTPS risponde e chiede la password (corretto)" ;;
+    200) nota "HTTPS risponde senza password: controlla $CONFIG_DIR/htpasswd" ;;
+    *)   male "HTTPS non risponde (codice $CODICE)" ;;
+  esac
+else
+  nota "nginx non configurato (modalità --senza-proxy?)"
+fi
+
+[ -x "$CARTELLA/.venv/bin/python" ] && bene "voce neurale (Python) installata" || nota "Python/voce neurale non installati: usa la voce del browser"
+command -v espeak-ng >/dev/null 2>&1 && bene "voce locale di riserva (espeak-ng) presente" || nota "espeak-ng assente (facoltativo)"
+if command -v ollama >/dev/null 2>&1; then
+  systemctl is-active --quiet ollama.service && bene "Ollama attivo ($(ollama list 2>/dev/null | tail -n +2 | wc -l | tr -d ' ') modelli)" || male "Ollama installato ma spento"
+else
+  nota "Ollama non installato (cervello locale non disponibile)"
+fi
+systemctl is-active --quiet jarvis-backup.timer && bene "backup notturno attivo ($(ls -1 /var/backups/jarvis/jarvis-dati-*.tar.gz 2>/dev/null | wc -l | tr -d ' ') copie)" || nota "backup notturno non attivo"
+
+LIBERO="$(df -Pk "$CARTELLA" 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024}')"
+[ -n "$LIBERO" ] && { [ "$LIBERO" -gt 500 ] && bene "spazio libero: ${LIBERO} MB" || male "spazio libero basso: ${LIBERO} MB"; }
+PY="$([ -x "$CARTELLA/.venv/bin/python" ] && "$CARTELLA/.venv/bin/python" -V 2>&1 | cut -d' ' -f2 || echo assente)"
+nota "Node $(node -v 2>/dev/null || echo '?')  ·  Python $PY"
+
+echo
+if [ "$PROBLEMI" = 0 ]; then echo "Tutto a posto."; else echo "$PROBLEMI problema/i trovato/i."; fi
+exit "$([ "$PROBLEMI" = 0 ] && echo 0 || echo 1)"

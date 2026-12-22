@@ -1,8 +1,9 @@
 // Installazione di J.A.R.V.I.S.: dipendenze Node, ambiente Python per la voce, controlli.
 // Uso:  npm run setup            (consigliato)
 //       npm run setup -- --whisper   (aggiunge il riconoscimento vocale locale di riserva, ~200 MB)
+//       npm run setup -- --piper     (aggiunge una voce italiana locale velocissima, ~25 MB; per `npm run start:veloce`)
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,11 +56,36 @@ if (!python && !existsSync(venvPython)) {
   }
 }
 
+// 4. Voce locale Piper (facoltativa): voce neurale italiana che gira sul computer, senza internet.
+if (process.argv.includes("--piper")) {
+  if (!existsSync(venvPython)) warn("Piper richiede Python: installa Python e rilancia `npm run setup -- --piper`.");
+  else if (run(venvPython, ["-m", "pip", "install", "-q", "piper-tts"], { shell: false }).status !== 0) warn("Installazione di piper-tts non riuscita.");
+  else {
+    const base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/it/it_IT/riccardo/x_low/it_IT-riccardo-x_low";
+    const dir = join(root, "data", "models", "piper");
+    mkdirSync(dir, { recursive: true });
+    let tutto = true;
+    for (const ext of [".onnx", ".onnx.json"]) {
+      const file = join(dir, `it_IT-riccardo-x_low${ext}`);
+      if (existsSync(file)) continue;
+      try {
+        const r = await fetch(base + ext);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+      } catch (e) {
+        tutto = false;
+        warn(`Download della voce non riuscito (${e.message}). Scarica a mano ${base}${ext} in data/models/piper/`);
+      }
+    }
+    if (tutto) ok("voce locale Piper installata (usala con `npm run start:veloce`)");
+  }
+}
+
 console.log(`
 Installazione completata.
 
   Avvia:   npm start
   Apri:    http://localhost:4173   (Chrome o Edge)
 
-Al primo avvio la pagina ti chiede la chiave OpenAI e, se vuoi, quella ElevenLabs e il calendario.
+Al primo avvio la pagina ti chiede come far ragionare Jarvis (consigliato: il cervello gratuito con FreeLLMAPI; in alternativa OpenAI oppure Ollama) e, se vuoi, la voce e il calendario.
 `);

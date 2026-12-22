@@ -832,6 +832,9 @@ export class JarvisScene {
   constructor(canvas, labelLayer) {
     const api = createScene(canvas, labelLayer);
     Object.assign(this, api);
+    // `Object.assign` copia il VALORE di `synapses` una volta sola (restava a 0):
+    // qui lo si ricollega in modo che ogni lettura chieda il valore aggiornato.
+    Object.defineProperty(this, "synapses", { get: () => api.synapses, enumerable: true, configurable: true });
     this._api = api;
   }
 

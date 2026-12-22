@@ -20,7 +20,7 @@ L'agente installa tutto, lo avvia e ti dice l'indirizzo da aprire. Alla prima ap
 | 2 | **Chiave ElevenLabs**: voce britannica ultra realistica | No. Senza, usa una voce neurale gratuita |
 | 3 | **Link del calendario** (Google, Apple, Outlook) | No. C'è la guida passo passo |
 
-Poi clicca sullo schermo e di' **«Ciao Jarvis»**.
+Poi consenti il microfono e di' **«Ciao Jarvis»**.
 
 ## Installazione manuale
 

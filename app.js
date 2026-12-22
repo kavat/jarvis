@@ -10,6 +10,16 @@ import { Ears, Mouth, sfx, audioCtx } from "./audio.js";
 import { HoloWindowManager } from "./window.js";
 // Importa il tracciamento mani tramite webcam e MediaPipe
 import { HandTracker } from "./hand.js";
+// Funzioni pure sul testo (filtro <think>, frasi da pronunciare, saluti): provate dai test
+import { stripThinkTags, extractSpeakableSentences, isGreetingOnly as soloSaluto, isOnlineCheck, frammentoDaIgnorare, hasWakeWord, rimuoviWakeWord, sembraEco } from "./testo.js";
+// Disegno sicuro delle liste: niente innerHTML con dati esterni (vedi interfaccia.js)
+import { disegnaAgenda, riempiModelli } from "./interfaccia.js";
+// Video YouTube nella finestra olografica e relativi comandi vocali
+import { YouTubePlayer } from "./youtube.js";
+import { leggiComandoMedia, COMANDI_SENZA_NOME, titoloBreve } from "./comandimedia.js";
+// Telefonate con il telefono dell'utente: finestra della chiamata e comandi «chiama …»
+import { ChiamataTelefono } from "./telefono.js";
+import { leggiComandoChiamata, capisciRisposta, PAROLE_TIPO } from "./comanditelefono.js";
 
 // Funzione abbreviata per ottenere un elemento HTML dal suo attributo id
 const $ = (id) => document.getElementById(id);
@@ -39,6 +49,16 @@ let pendingAgenda = null;   // Eventuale impegno in attesa di conferma vocale s�
 let netCheckTimer = null;   // Riferimento al setInterval che verifica Internet ogni 60s
 let thinkTimerId = null;    // Riferimento al setInterval che aggiorna i secondi in #thinkTime
 let thinkStartTime = 0;     // Timestamp di inizio elaborazione per calcolare i secondi trascorsi
+let streamAbort = null;     // AbortController della risposta in corso: serve al tasto R per annullarla
+let inChiamata = false;     // True durante una telefonata: Jarvis NON esegue nessun comando finché non finisce
+let chiamataInAttesa = null; // Domanda aperta di Jarvis per la telefonata («intendi Mario Rossi?»)
+let fraseDetteRecenti = []; // ultime frasi pronunciate da Jarvis: servono a riconoscere il suo stesso eco
+let lastActivity = Date.now(); // ultimo momento di dialogo: serve al ritorno automatico in attesa
+let calendarUnlink = false; // True se nella configurazione è stato premuto SCOLLEGA CALENDARIO
+
+// Se il server non manda nulla per tanto tempo, la richiesta viene annullata.
+// (Le AI gratuite lente possono restare mute fino a ~45 s prima del ripiego.)
+const CHAT_SILENZIO_MS = 75_000;
 
 // ============================================================================
 // 1. UTILITÀ DI RETE, OROLOGIO E PANNELLO DIAGNOSTICO
@@ -254,6 +274,35 @@ const windows = new HoloWindowManager({
   },
 });
 
+// Lettore YouTube: una sola finestra video, riusata a ogni richiesta (vedi youtube.js)
+const youtube = new YouTubePlayer({
+  windows,
+  onMessage: (testo) => showReply(testo),
+  staParlando: () => speaking,
+});
+
+// Telefonata: durante la chiamata Jarvis smette di ascoltare e di eseguire comandi (vedi telefono.js)
+const chiamata = new ChiamataTelefono({
+  windows,
+  onInizio: () => {
+    inChiamata = true;
+    chiamataInAttesa = null;
+    youtube.pausa();
+    ears.pause(); // il microfono non deve mandare a Jarvis la voce della telefonata
+    awake = false;
+    setStatus("IN CHIAMATA", "");
+  },
+  onFine: ({ errore, nome }) => {
+    inChiamata = false;
+    ears.resume();
+    sleeping = false;
+    awake = false;
+    lastActivity = Date.now();
+    setStatus("STANDBY", "");
+    speak(errore ? `Chiamata chiusa, ${state.settings.addressAs}. ${errore}.` : `Chiamata con ${nome} terminata, ${state.settings.addressAs}.`);
+  },
+});
+
 // Istanzia il tracciamento mani via webcam collegandolo alle finestre e alla scena 3D
 const hands = new HandTracker({
   onMove: (pt) => windows.handleHandMove(pt),
@@ -305,14 +354,28 @@ function startSynapseCounter() {
 
 const mouth = new Mouth({
   onLevel: (lvl) => scene?.setLevel?.(lvl),
+  // Quando una frase inizia davvero a essere pronunciata, il testo a video si allinea.
+  onSentence: (text, _dur, meta) => {
+    if (meta?.caption) showReply(meta.caption);
+    const ora = Date.now();
+    fraseDetteRecenti.push({ text, t: ora });
+    fraseDetteRecenti = fraseDetteRecenti.filter((f) => ora - f.t < 45_000).slice(-12);
+  },
   onStart: () => {
     speaking = true;
+    youtube.abbassa(true); // la musica scende mentre Jarvis parla
+    ears?.mute?.(true); // il microfono non ascolta la voce di Jarvis
     setStatus("PARLA", "speak");
     scene?.setSpeaking?.(true);
   },
   onEnd: () => {
     speaking = false;
+    youtube.abbassa(false);
     lastSpokenAt = Date.now();
+    // Si riapre il microfono dopo un attimo: la coda della voce può ancora risuonare nella stanza.
+    setTimeout(() => {
+      if (!speaking) ears?.mute?.(false);
+    }, 350);
     scene?.setSpeaking?.(false);
     setStatus(awake ? "IN ASCOLTO" : "STANDBY", awake ? "listen" : "");
   },
@@ -335,70 +398,44 @@ function speak(text, meta = {}) {
 }
 
 /**
- * Rimuove eventuali blocchi di ragionamento <think>...</think> o <thinking>...</thinking>.
- * @param {string} text - Testo grezzo ricevuto dal modello
+ * Aggiorna l'indicatore del microfono in basso a sinistra: dice a colpo d'occhio se Jarvis ti sente.
+ *   IN ASCOLTO   = sveglio, microfono aperto: puoi parlare
+ *   DÌ «JARVIS»  = in standby: sente, ma risponde solo se dici il nome
+ *   PARLA…       = sta parlando: il microfono è chiuso per non sentire sé stesso
+ *   MIC SPENTO   = in pausa o senza permesso/microfono
+ *   IN CHIAMATA  = telefonata in corso: Jarvis non ascolta
  */
-function stripThinkTags(text) {
-  return String(text || "")
-    .replace(/<think(?:ing)?\b[^>]*>[\s\S]*?<\/think(?:ing)?\s*>/gi, "")
-    .replace(/<think(?:ing)?\b[^>]*>[\s\S]*$/gi, "")
-    .trim();
-}
-
-/**
- * Estrae dal buffer frasi complete senza pronunciare i singoli frammenti
- * restituiti dallo streaming. La punteggiatura forte chiude normalmente
- * una frase; per periodi smisurati senza punteggiatura si taglia solo
- * tra parole, usando blocchi ampi e non micro-frammenti.
- *
- * @param {string} text - Testo pulito accumulato dal flusso SSE
- * @param {boolean} flush - true quando lo stream è terminato
- * @returns {{ chunks: string[], rest: string }}
- */
-function extractSpeakableSentences(text, flush = false) {
-  let buffer = String(text || "");
-  const chunks = [];
-  const sentenceEnd = /[.!?…]+(?:[»”"')\]]*)?(?=\s|$)/g;
-  let consumed = 0;
-  let match;
-
-  while ((match = sentenceEnd.exec(buffer)) !== null) {
-    const end = match.index + match[0].length;
-    const sentence = buffer.slice(consumed, end).trim();
-    if (sentence) chunks.push(sentence);
-    consumed = end;
-  }
-
-  buffer = buffer.slice(consumed).trimStart();
-
-  // Fallback per testi senza punteggiatura: mai tagliare dentro una parola.
-  const MAX_SPEECH_CHARS = 320;
-  while (buffer.length > MAX_SPEECH_CHARS) {
-    let cut = buffer.lastIndexOf(" ", MAX_SPEECH_CHARS);
-    if (cut < Math.floor(MAX_SPEECH_CHARS * 0.65)) {
-      cut = buffer.indexOf(" ", MAX_SPEECH_CHARS);
-    }
-    if (cut < 0) break;
-    const part = buffer.slice(0, cut).trim();
-    if (part) chunks.push(part);
-    buffer = buffer.slice(cut + 1).trimStart();
-  }
-
-  if (flush && buffer.trim()) {
-    chunks.push(buffer.trim());
-    buffer = "";
-  }
-  return { chunks, rest: buffer };
+function aggiornaIndicatoreMic() {
+  const el = $("micState");
+  if (!el) return;
+  let stato, testo;
+  if (inChiamata) [stato, testo] = ["chiamata", "IN CHIAMATA · NON ASCOLTO"];
+  else if (!ears.stream && ears.engine !== "browser") [stato, testo] = ["spento", "MIC NON ATTIVO"];
+  else if (ears.paused) [stato, testo] = ["spento", "MIC IN PAUSA"];
+  else if (ears.muted || speaking || mouth.busy) [stato, testo] = ["parla", "STO PARLANDO"];
+  else if (awake && !sleeping) [stato, testo] = ["ascolto", "IN ASCOLTO"];
+  else [stato, testo] = ["attesa", `DÌ «${(state.settings.wakeWord || "jarvis").toUpperCase()}»`];
+  if (el.dataset.stato !== stato) el.dataset.stato = stato;
+  const label = el.querySelector("span");
+  if (label && label.textContent !== testo) label.textContent = testo;
 }
 
 const ears = new Ears({
-  onFinal: (text) => {
+  onFinal: (text, meta) => {
     if (!text) return;
+    if (inChiamata) return; // telefonata in corso: nessun comando
+    if (meta?.echo) return; // sentito mentre il microfono era chiuso: è l'eco della voce di Jarvis
+    // Rete di sicurezza: se ricalca ciò che Jarvis ha appena detto, è la sua voce, non la tua.
+    if (sembraEco(text, fraseDetteRecenti.map((f) => f.text))) {
+      debug("debugError", `ECO ignorato: «${text.slice(0, 50)}»`);
+      return;
+    }
     // Anti-eco a livello di coda, non soltanto durante il singolo campione audio:
     // Mouth.busy resta true anche mentre il TTS sta scaricando la frase successiva.
     // Questo evita che una pausa di rete tra due frasi venga scambiata per un nuovo
     // comando pronunciato dall'utente (e quindi che Jarvis entri in un ciclo infinito).
     if (speaking || mouth.busy || Date.now() - lastSpokenAt < 1200) return;
+    lastActivity = Date.now();
     showHeard(text);
     handleVoiceInput(text);
   },
@@ -406,6 +443,7 @@ const ears = new Ears({
     if (!text) return;
     // Stessa protezione per i risultati provvisori mostrati nei sottotitoli.
     if (speaking || mouth.busy || Date.now() - lastSpokenAt < 1200) return;
+    lastActivity = Date.now(); // sta parlando: non è un silenzio
     showHeard(text);
   },
   onState: (rec) => debug("debugRec", rec),
@@ -415,6 +453,7 @@ const ears = new Ears({
     const bar = $("micBar");
     if (bar) bar.style.width = `${pct}%`;
     scene?.setMic?.(mic || 0);
+    $("micState")?.classList.toggle("sentito", (mic || 0) > 0.15 && !ears.muted && !ears.paused);
     debug("debugMic", `${pct}% (rms ${Number(rms || 0).toFixed(3)})`);
   },
   onError: (err) => debug("debugError", err || "—"),
@@ -605,17 +644,9 @@ function refreshSetupBadge() {
  * Popola la <select id="ollamaModel"> con i modelli locali restituiti dal server.
  */
 function populateOllamaModels() {
-  const sel = $("ollamaModel");
-  if (!sel) return;
   const models = state.setup?.ollama?.models || [];
   const current = state.setup?.ollamaModel || models[0] || "";
-  if (!models.length) {
-    sel.innerHTML = `<option value="">Nessun modello Ollama trovato</option>`;
-    return;
-  }
-  sel.innerHTML = models
-    .map((m) => `<option value="${m}" ${m === current ? "selected" : ""}>${m}</option>`)
-    .join("");
+  riempiModelli($("ollamaModel"), models, current);
 }
 
 /**
@@ -650,6 +681,18 @@ function openSetup() {
   }
   populateOllamaModels();
   syncSetupBoxes();
+
+  // Il calendario non viene mai mostrato (è un link privato): si dice solo se è collegato.
+  calendarUnlink = false;
+  const calState = $("calendarState");
+  if (calState) {
+    calState.textContent = s.calendar
+      ? `Calendario collegato (${s.calendarEvents || 0} eventi). Per cambiarlo incolla un nuovo link; per toglierlo premi SCOLLEGA.`
+      : "Nessun calendario collegato.";
+  }
+  // Il pannello di FreeLLMAPI è dove lo ha trovato il server (di solito la porta 3001).
+  const dash = $("freeDash");
+  if (dash && /^https?:\/\//.test(s.free?.dashboard || "")) dash.href = s.free.dashboard;
 
   const setupEl = $("setup");
   if (setupEl) {
@@ -689,16 +732,7 @@ function closeSetup() {
  * Renderizza nella lista <ol id="agenda"> gli impegni odierni.
  */
 function renderAgenda() {
-  const list = $("agenda");
-  if (!list) return;
-  const items = state.briefing?.today || [];
-  if (!items.length) {
-    list.innerHTML = `<li class="empty">Nessun impegno registrato per oggi.</li>`;
-    return;
-  }
-  list.innerHTML = items
-    .map((ev) => `<li><time>${ev.time || "Giorno"}</time><span>${ev.title}</span></li>`)
-    .join("");
+  disegnaAgenda($("agenda"), state.briefing?.today || []);
 }
 
 // ============================================================================
@@ -728,12 +762,18 @@ async function streamChatAndSpeak(userMessage) {
   let fullReply = "";
   let lastCleanReply = "";
   let speechBuffer = "";
+  let primaFraseDetta = false; // la prima frase può partire alla prima virgola, per cominciare a parlare prima
+  let didascalia = ""; // il testo mostrato a video cresce frase dopo frase, quando Jarvis la pronuncia
 
   /** Accoda le frasi complete e conserva il residuo per il prossimo delta. */
   const queueCompletedSentences = (flush = false) => {
-    const { chunks, rest } = extractSpeakableSentences(speechBuffer, flush);
+    const { chunks, rest } = extractSpeakableSentences(speechBuffer, flush, !primaFraseDetta);
     speechBuffer = rest;
-    for (const sentence of chunks) mouth.say(sentence);
+    for (const sentence of chunks) {
+      primaFraseDetta = true;
+      didascalia = didascalia ? `${didascalia} ${sentence}` : sentence;
+      mouth.say(sentence, { caption: didascalia });
+    }
   };
 
   // Elabora una riga SSE indipendentemente dai confini dei pacchetti HTTP.
@@ -769,15 +809,30 @@ async function streamChatAndSpeak(userMessage) {
         speechBuffer += cleanReply.slice(commonPrefix);
       }
       lastCleanReply = cleanReply;
-      showReply(cleanReply);
+      // Il testo NON si mostra qui: compare frase per frase insieme alla voce (vedi onSentence).
       queueCompletedSentences(false);
     }
   };
+
+  // La richiesta si può annullare (tasto R) e scade se il server tace troppo a lungo.
+  const controllo = new AbortController();
+  streamAbort = controllo;
+  let scaduta = false;
+  let timerSilenzio = null;
+  const riarmaTimer = () => {
+    clearTimeout(timerSilenzio);
+    timerSilenzio = setTimeout(() => {
+      scaduta = true;
+      controllo.abort();
+    }, CHAT_SILENZIO_MS);
+  };
+  riarmaTimer();
 
   try {
     const res = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controllo.signal,
       body: JSON.stringify({
         message: userMessage,
         history: history.slice(-12),
@@ -791,6 +846,7 @@ async function streamChatAndSpeak(userMessage) {
 
     while (true) {
       const { value, done } = await reader.read();
+      riarmaTimer(); // il server ha dato segni di vita
       if (done) break;
       sseBuf += decoder.decode(value, { stream: true });
 
@@ -811,7 +867,6 @@ async function streamChatAndSpeak(userMessage) {
 
     const finalClean = stripThinkTags(fullReply);
     if (finalClean) {
-      showReply(finalClean);
       history.push(
         { role: "user", content: userMessage },
         { role: "assistant", content: finalClean }
@@ -819,15 +874,25 @@ async function streamChatAndSpeak(userMessage) {
       if (history.length > 24) history = history.slice(-24);
     }
   } catch (err) {
-    const errMsg = `Si è verificato un errore: ${err.message}`;
-    showReply(errMsg);
-    mouth.say(errMsg);
+    // Il dettaglio tecnico va solo nel pannello diagnostica (tasto D), mai a voce.
+    debug("debugError", `CHAT: ${err?.message || err}`);
+    // Se l'utente ha annullato (tasto R) non si dice nulla; altrimenti una frase breve e gentile.
+    if (!controllo.signal.aborted || scaduta) {
+      const errMsg = scaduta
+        ? `Mi dispiace, ${state.settings.addressAs}: ci sto mettendo troppo. Riprova tra un istante.`
+        : `La connessione con la mia mente si è interrotta, ${state.settings.addressAs}. Riprova tra un istante.`;
+      showReply(errMsg);
+      mouth.say(errMsg);
+    }
   } finally {
+    clearTimeout(timerSilenzio);
+    if (streamAbort === controllo) streamAbort = null;
     mouth.open = false;
     mouth.next();
     busy = false;
     if (!speaking && !mouth.busy) {
       setStatus(awake ? "IN ASCOLTO" : "STANDBY", awake ? "listen" : "");
+      scene?.setMode?.(awake ? "listen" : "sleep"); // la scena non deve restare nello stato "pensa"
     }
   }
 }
@@ -900,14 +965,7 @@ async function presentJarvis() {
  * @param {string} text - Testo da verificare
  */
 function isGreetingOnly(text) {
-  const wake = (state.settings.wakeWord || "jarvis").toLowerCase().trim();
-  const clean = String(text || "")
-    .toLowerCase()
-    .replace(new RegExp(`\\b${wake}\\b`, "gi"), "")
-    .replace(/\b(hey|ehi|ciao|buongiorno|buonasera|salve|eccomi|pronto)\b/gi, "")
-    .replace(/[,.\s!?-]+/g, " ")
-    .trim();
-  return clean.length === 0;
+  return soloSaluto(text, state.settings.wakeWord);
 }
 
 /**
@@ -916,8 +974,20 @@ function isGreetingOnly(text) {
  * @param {string} rawText - Frase riconosciuta da Ears
  */
 function handleVoiceInput(rawText) {
+  if (inChiamata) return; // telefonata in corso: nessun comando
   const wake = (state.settings.wakeWord || "jarvis").toLowerCase().trim();
   const lower = rawText.toLowerCase().trim();
+
+  // «Jarvis, sei in linea?»: si sveglia (se serve), risponde e resta in ascolto.
+  // In standby o a riposo serve la parola di risveglio; da sveglio basta la frase.
+  if (isOnlineCheck(lower, wake) && (awake || hasWakeWord(lower, wake))) {
+    sleeping = false;
+    awake = true;
+    sfx.wake();
+    setStatus("IN ASCOLTO", "listen");
+    speak(`Per lei sempre ${state.settings.addressAs}.`);
+    return;
+  }
 
   if (sleeping) {
     if (lower.includes(wake) || lower.includes("svegliati")) {
@@ -932,28 +1002,183 @@ function handleVoiceInput(rawText) {
     return;
   }
 
+  // Mentre un video suona, il microfono sente anche la musica: si dà retta solo a chi dice
+  // «Jarvis …» oppure a un semplice comando per il video (pausa, volume, chiudi…).
+  if (youtube.inRiproduzione && !hasWakeWord(lower, wake)) {
+    const c = leggiComandoMedia(rimuoviWakeWord(rawText, wake));
+    if (!c || !COMANDI_SENZA_NOME.includes(c.tipo)) return;
+  }
+
   if (!awake) {
     if (!lower.includes(wake) && !isGreetingOnly(lower)) return;
     awake = true;
     sfx.wake();
     setStatus("IN ASCOLTO", "listen");
 
-    const stripped = rawText.replace(new RegExp(wake, "ig"), "").replace(/^[,.\s!?-]+/, "").trim();
+    const stripped = rimuoviWakeWord(rawText, wake);
     if (!stripped || isGreetingOnly(stripped)) {
       presentJarvis();
       return;
     }
-    handleIntent(stripped);
+    handleIntent(stripped, { daVoce: true });
     return;
   }
 
-  const cleaned = rawText.replace(new RegExp(`^.*\\b${wake}\\b[,\\s!?-]*`, "i"), "").trim();
+  // Il nome può stare all'inizio, in mezzo o in fondo («quanti ne abbiamo oggi jarvis»): si toglie solo lui.
+  const cleaned = rimuoviWakeWord(rawText, wake);
   if (!cleaned || isGreetingOnly(rawText) || isGreetingOnly(cleaned)) {
     presentJarvis();
     return;
   }
 
-  handleIntent(cleaned);
+  handleIntent(cleaned, { daVoce: true });
+}
+
+// ----------------------------------------------------------------------------
+// Telefonate
+// ----------------------------------------------------------------------------
+/** Aspetta che Jarvis finisca di parlare (al massimo 8 secondi): la sua voce non deve finire nella telefonata. */
+async function attendiFineVoce() {
+  await new Promise((r) => setTimeout(r, 200));
+  const limite = Date.now() + 8000;
+  while ((speaking || mouth.busy) && Date.now() < limite) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 400));
+}
+
+async function avviaChiamataA(nome, numero) {
+  const chi = state.settings.addressAs;
+  speak(`Chiamo ${nome}, ${chi}.`);
+  await attendiFineVoce();
+  try {
+    await chiamata.avvia(nome, numero);
+  } catch (err) {
+    debug("debugError", `TELEFONO: ${err?.message || err}`);
+    speak(`Non sono riuscito a far partire la chiamata, ${chi}.`);
+    showReply(`Chiamata non riuscita: ${err?.message || err}`);
+  }
+}
+
+/** Sceglie il numero del contatto; se serve, chiede quale. */
+async function scegliNumeroEChiama(contatto, tipoRichiesto) {
+  const chi = state.settings.addressAs;
+  let numero = null;
+  if (tipoRichiesto) numero = contatto.numeri.find((n) => n.tipo === tipoRichiesto)?.numero || null;
+  numero ??= contatto.numeroPreferito;
+  if (numero) return avviaChiamataA(contatto.nome, numero);
+
+  const opzioni = contatto.numeri.slice(0, 3);
+  chiamataInAttesa = { t: Date.now(), tipo: "numero", contatto, opzioni };
+  const parlati = opzioni.map((n) => n.tipo).join(", ");
+  return speak(`${contatto.nome} ha più numeri, ${chi}: ${parlati}. Quale chiamo?`);
+}
+
+async function gestisciChiamata(cmd) {
+  const chi = state.settings.addressAs;
+  setStatus("CERCO…", "think");
+  try {
+    let r;
+    try {
+      r = await api(`/api/telefono/cerca?q=${encodeURIComponent(cmd.contatto)}`);
+    } catch (err) {
+      debug("debugError", `RUBRICA: ${err?.message || err}`);
+      return speak(`Non riesco a consultare la rubrica, ${chi}.`);
+    }
+    if (!r.disponibile) {
+      showReply(r.motivo || "Telefono non collegato.");
+      return speak(`Il telefono non è collegato, ${chi}.`);
+    }
+    if (!r.contatti) return speak(`Non ho nessun contatto in rubrica, ${chi}. Metti il file contatti punto vcf nella cartella data.`);
+
+    if (r.esito === "nessuno") return speak(`Non trovo ${cmd.contatto} in rubrica, ${chi}.`);
+    if (r.esito === "sicuro") return await scegliNumeroEChiama(r.risultati[0], cmd.numero);
+    if (r.esito === "conferma") {
+      chiamataInAttesa = { t: Date.now(), tipo: "conferma", contatto: r.risultati[0], tipoNumero: cmd.numero };
+      return speak(`Intendi ${r.risultati[0].nome}, ${chi}?`);
+    }
+    // più persone plausibili
+    const opzioni = r.risultati.slice(0, 3);
+    chiamataInAttesa = { t: Date.now(), tipo: "scelta", opzioni, tipoNumero: cmd.numero };
+    return speak(`Quale chiamo, ${chi}: ${opzioni.map((c) => c.nome).join(", oppure ")}?`);
+  } finally {
+    if (!speaking && !inChiamata) setStatus(awake ? "IN ASCOLTO" : "STANDBY", awake ? "listen" : "");
+  }
+}
+
+/** Gestisce la risposta dell'utente a una domanda aperta. Restituisce true se la frase era una risposta. */
+async function rispondiADomandaChiamata(testo) {
+  const dom = chiamataInAttesa;
+  const chi = state.settings.addressAs;
+  const chiavi = (c) => c.nome.split(/\s+/);
+
+  if (dom.tipo === "conferma") {
+    const r = capisciRisposta(testo, [chiavi(dom.contatto)]);
+    if (r.tipo === "altro") return false; // un altro comando: la domanda decade
+    chiamataInAttesa = null;
+    if (r.tipo === "no") return speak(`Va bene, annullo, ${chi}.`), true;
+    await scegliNumeroEChiama(dom.contatto, dom.tipoNumero);
+    return true;
+  }
+  if (dom.tipo === "scelta") {
+    const r = capisciRisposta(testo, dom.opzioni.map(chiavi));
+    if (r.tipo === "altro") return false;
+    chiamataInAttesa = null;
+    if (r.tipo === "no") return speak(`Va bene, annullo, ${chi}.`), true;
+    if (r.tipo === "scelta") await scegliNumeroEChiama(dom.opzioni[r.indice], dom.tipoNumero);
+    return true;
+  }
+  if (dom.tipo === "numero") {
+    const r = capisciRisposta(testo, dom.opzioni.map((n) => PAROLE_TIPO[n.tipo] || [n.tipo]));
+    if (r.tipo === "altro") return false;
+    chiamataInAttesa = null;
+    if (r.tipo === "no") return speak(`Va bene, annullo, ${chi}.`), true;
+    if (r.tipo === "scelta") await avviaChiamataA(dom.contatto.nome, dom.opzioni[r.indice].numero);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Esegue un comando per i video (vedi comandimedia.js e youtube.js).
+ * @param {{tipo:string, richiesta?:string}} cmd
+ */
+async function gestisciMedia(cmd) {
+  const chi = state.settings.addressAs;
+  switch (cmd.tipo) {
+    case "play": {
+      setStatus("CERCO…", "think");
+      try {
+        const r = await api(`/api/youtube/search?q=${encodeURIComponent(cmd.richiesta)}`);
+        const lista = Array.isArray(r.results) ? r.results : [];
+        if (!lista.length) return speak(`Non trovo nulla per ${cmd.richiesta}, ${chi}.`);
+        speak(`Riproduco ${titoloBreve(lista[0].title)}, ${chi}.`);
+        await youtube.riproduci(lista);
+      } catch (err) {
+        debug("debugError", `YOUTUBE: ${err?.message || err}`);
+        speak(`Non riesco a raggiungere YouTube, ${chi}.`);
+      } finally {
+        if (!speaking) setStatus(awake ? "IN ASCOLTO" : "STANDBY", awake ? "listen" : "");
+      }
+      return;
+    }
+    case "pausa":
+      youtube.pausa();
+      return speak(`In pausa, ${chi}.`);
+    case "riprendi":
+      youtube.riprendi();
+      return speak(`Riprendo, ${chi}.`);
+    case "chiudi":
+      youtube.chiudi();
+      return speak(`Video chiuso, ${chi}.`);
+    case "volume-su":
+      youtube.cambiaVolume(+25);
+      return;
+    case "volume-giu":
+      youtube.cambiaVolume(-25);
+      return;
+    case "prossimo":
+      if (!youtube.prossimo()) return speak(`Non ho altri risultati per questa ricerca, ${chi}.`);
+      return;
+  }
 }
 
 /**
@@ -961,13 +1186,27 @@ function handleVoiceInput(rawText) {
  * avvia lo streaming verso il cervello AI.
  * @param {string} text - Comando pulito dell'utente
  */
-async function handleIntent(text) {
+async function handleIntent(text, { daVoce = false } = {}) {
   const cleanCmd = text.replace(/[.!?]+$/, "").trim();
   if (!cleanCmd) return;
 
   if (isGreetingOnly(cleanCmd)) {
     return presentJarvis();
   }
+
+  // Risposta a una domanda aperta di Jarvis sulla telefonata («intendi Mario Rossi?», «cellulare o casa?»)
+  if (chiamataInAttesa) {
+    if (Date.now() - chiamataInAttesa.t > 30_000) chiamataInAttesa = null;
+    else if (await rispondiADomandaChiamata(cleanCmd)) return;
+  }
+
+  // Telefono: «chiama CONTATTO»
+  const tel = leggiComandoChiamata(cleanCmd);
+  if (tel) return gestisciChiamata(tel);
+
+  // Video: «riproduci …» apre/riusa la finestra video; pausa, volume, chiudi ecc. la governano.
+  const media = leggiComandoMedia(cleanCmd);
+  if (media && (media.tipo === "play" || youtube.aperto)) return gestisciMedia(media);
 
   if (EXPAND_WIN_CMD.test(cleanCmd)) {
     const top = getTopWindow();
@@ -1046,6 +1285,12 @@ async function handleIntent(text) {
     return speak(`In standby, ${state.settings.addressAs}.`);
   }
 
+  // Frasi troppo povere sentite dal microfono («avvia», «ok allora»): non si disturba il cervello.
+  if (daVoce && frammentoDaIgnorare(cleanCmd)) {
+    debug("debugState", `ignorato: «${cleanCmd}»`);
+    return;
+  }
+
   if (busy) return;
   await streamChatAndSpeak(text);
 }
@@ -1058,6 +1303,7 @@ async function handleIntent(text) {
  * Alterna pausa/ripresa del microfono sia da pulsante #pauseBtn che da codice.
  */
 function togglePause() {
+  if (inChiamata) return; // durante la chiamata il microfono lo gestisce la chiamata
   const btn = $("pauseBtn");
   if (!ears.paused) {
     ears.pause?.();
@@ -1084,43 +1330,20 @@ function togglePause() {
 function bindUI() {
   ensureControlsAccessible();
 
-  // Schermata iniziale #gate: al clic chiude subito #gate e avvia audio/microfono/mani
-  const gate = $("gate");
-  const activateGate = async () => {
-    if (gate) {
-      gate.hidden = true;
-      gate.style.display = "none";
-      gate.style.pointerEvents = "none";
-    }
-    ensureControlsAccessible();
-    awake = true;
-    sleeping = false;
-    setStatus("IN ASCOLTO", "listen");
+  // Il browser blocca l'audio finché la pagina non riceve un gesto (clic, tasto, tocco).
+  // Non c'è più una schermata che lo chieda: al PRIMO gesto qualunque l'audio si sblocca da solo.
+  const sbloccaAudio = async () => {
     try {
       if (audioCtx?.state === "suspended") await audioCtx.resume();
     } catch {}
-    try {
-      scene?.wake?.();
-    } catch (err) {
-      debug("debugError", `SCENE: ${err?.message || err}`);
-    }
-    try {
-      sfx?.wake?.();
-    } catch (err) {
-      debug("debugError", `SFX: ${err?.message || err}`);
-    }
-    try {
-      await ears?.start?.();
-    } catch (err) {
-      debug("debugError", `MIC: ${err?.message || err}`);
-    }
-    if (!hands?.active) {
-      try {
-        await preloadHandTracking();
-      } catch {}
+    if (audioCtx?.state === "running") {
+      window.removeEventListener("pointerdown", sbloccaAudio, true);
+      window.removeEventListener("keydown", sbloccaAudio, true);
+      window.removeEventListener("touchstart", sbloccaAudio, true);
     }
   };
-  gate?.addEventListener("click", activateGate);
+  for (const ev of ["pointerdown", "keydown", "touchstart"]) window.addEventListener(ev, sbloccaAudio, true);
+  sbloccaAudio(); // se il browser lo consente già, parte subito
 
   // Aggiorna i box interni quando cambia la scelta del cervello nel form
   document.querySelectorAll('#setupForm input[name="brain"]').forEach((r) => {
@@ -1130,6 +1353,15 @@ function bindUI() {
   // Applica subito l'anteprima del tema quando si clicca su J.A.R.V.I.S. o Sauron nel form
   document.querySelectorAll('#setupForm input[name="theme"]').forEach((r) => {
     r.addEventListener("change", () => applyTheme(r.value));
+  });
+
+  // Pulsante SCOLLEGA calendario: l'unico modo per togliere il link (un campo vuoto non lo cancella)
+  $("calendarUnlink")?.addEventListener("click", () => {
+    calendarUnlink = true;
+    const campo = $("calendarUrl");
+    if (campo) campo.value = "";
+    const stato = $("calendarState");
+    if (stato) stato.textContent = "Il calendario verrà scollegato quando premi ATTIVA JARVIS.";
   });
 
   // Pulsanti apertura/chiusura modale #setup
@@ -1157,6 +1389,7 @@ function bindUI() {
     const voice = document.querySelector('#setupForm input[name="voice"]:checked')?.value || "free";
     const theme = document.querySelector('#setupForm input[name="theme"]:checked')?.value || "jarvis";
 
+    const calendarUrl = $("calendarUrl")?.value.trim() || "";
     const payload = {
       brain,
       voiceEngine: voice,
@@ -1166,17 +1399,26 @@ function bindUI() {
       ollamaModel: $("ollamaModel")?.value || "",
       elevenlabsKey: $("elevenKey")?.value.trim() || "",
       voiceStudioVoice: $("voiceStudioVoice")?.value.trim() || "",
-      calendarUrl: $("calendarUrl")?.value.trim() || "",
+      calendarUrl,
+      // Un campo vuoto NON cancella il calendario: si scollega solo con il pulsante SCOLLEGA.
+      calendarUnlink: calendarUnlink && !calendarUrl,
     };
 
     try {
       const saved = await api("/api/setup", { method: "POST", body: JSON.stringify(payload) });
+      // Anche con errori, alcune parti possono essere state salvate: allineo lo stato mostrato.
+      if (saved.status) state.setup = saved.status;
       if (!saved.ok && saved.errors) {
         const firstErr = Object.values(saved.errors)[0];
         if (errEl) errEl.textContent = firstErr || "Controlla i campi evidenziati.";
         return;
       }
-      if (saved.status) state.setup = saved.status;
+      // Salvataggio riuscito: svuoto i campi con chiavi e link, non devono restare nella pagina.
+      for (const campo of ["freeKey", "openaiKey", "elevenKey", "calendarUrl"]) {
+        const el = $(campo);
+        if (el) el.value = "";
+      }
+      calendarUnlink = false;
       if (saved.briefing?.today) {
         state.briefing.today = saved.briefing.today;
         renderAgenda();
@@ -1214,8 +1456,9 @@ function bindUI() {
   typeBox?.addEventListener("submit", (e) => {
     e.preventDefault();
     const val = typeInput?.value.trim();
-    if (!val) return;
+    if (!val || inChiamata) return;
     typeInput.value = "";
+    lastActivity = Date.now();
     showHeard(val);
     awake = true;
     sleeping = false;
@@ -1232,7 +1475,7 @@ function bindUI() {
       return;
     }
 
-    if (isTypingField) return;
+    if (isTypingField || inChiamata) return;
 
     // D: mostra o nasconde il pannello diagnostica #debug
     if (e.key === "d" || e.key === "D") {
@@ -1261,6 +1504,7 @@ function bindUI() {
 
     // R: azzera voce, cronologia e sottotitoli
     if (e.key === "r" || e.key === "R") {
+      streamAbort?.abort(); // annulla anche una risposta ancora in arrivo
       mouth.stop();
       history = [];
       pendingAgenda = null;
@@ -1285,6 +1529,56 @@ function bindUI() {
 // ============================================================================
 // 11. SEQUENZA DI AVVIO (BOOT)
 // ============================================================================
+
+/**
+ * Accende il microfono all'avvio, senza schermata di attivazione. Jarvis parte in
+ * attesa: si sveglia con «Ciao Jarvis». Se il browser chiede il permesso del microfono,
+ * basta consentirlo una volta (poi se lo ricorda).
+ */
+async function avviaAscolto() {
+  try {
+    scene?.wake?.();
+  } catch {}
+  try {
+    await ears?.start?.();
+  } catch (err) {
+    debug("debugError", `MIC: ${err?.message || err}`);
+  }
+  if (audioCtx?.state === "suspended") {
+    // Il browser non ha ancora concesso l'audio: basta toccare un tasto o cliccare una volta.
+    debug("debugVoice", "AUDIO IN ATTESA DI UN GESTO (clic o tasto)");
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Ritorno automatico in attesa dopo un periodo senza dialogo
+// ----------------------------------------------------------------------------
+/** Secondi di silenzio dopo i quali Jarvis torna in attesa. 0 = mai. Si cambia in data/jarvis.json → settings.idleSeconds. */
+function secondiInattivita() {
+  const n = Number(state.settings?.idleSeconds ?? 60);
+  return Number.isFinite(n) && n >= 0 ? n : 60;
+}
+
+function avviaControlloInattivita() {
+  let eraSveglio = false;
+  setInterval(() => {
+    const sveglio = awake && !sleeping;
+    if (sveglio && !eraSveglio) lastActivity = Date.now(); // appena sveglio parte il conteggio
+    eraSveglio = sveglio;
+
+    const limite = secondiInattivita();
+    if (!sveglio || !limite) return;
+    if (speaking || busy || mouth.busy || ears.paused || inChiamata) return;
+    const ultimo = Math.max(lastActivity, lastSpokenAt);
+    if (Date.now() - ultimo < limite * 1000) return;
+
+    // Silenzio prolungato: si torna in attesa (il microfono resta acceso per sentire «Jarvis»).
+    awake = false;
+    setStatus("STANDBY", "");
+    scene?.setMode?.("sleep");
+    debug("debugError", `INATTIVITÀ: standby dopo ${limite} s`);
+  }, 2000);
+}
 
 /**
  * Inizializza orologio, UI, rete, finestre, webcam e carica i dati dal server.
@@ -1314,23 +1608,19 @@ async function boot() {
     applyTheme(localStorage.getItem("jarvis_theme") || state.setup?.theme || "jarvis");
     refreshSetupBadge();
     await windows.restore({ silent: true });
-    if (!brainReady()) {
-      const gate = $("gate");
-      if (gate) {
-        gate.hidden = true;
-        gate.style.display = "none";
-      }
-      openSetup();
-    }
+    if (!brainReady()) openSetup();
   } catch {
     debug("debugError", "server non raggiungibile");
-    const gateText = $("gateText");
-    if (gateText) gateText.textContent = "CLICCA PER AVVIARE (OFFLINE)";
+    showReply("Server non raggiungibile: controlla che `npm start` sia acceso.");
   }
 
   ensureControlsAccessible();
   renderAgenda();
   setStatus("STANDBY", "");
+  avviaAscolto();
+  avviaControlloInattivita();
+  setInterval(aggiornaIndicatoreMic, 250);
+  aggiornaIndicatoreMic();
 
   fetch("/api/voice/health")
     .then((r) => r.json())

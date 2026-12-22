@@ -42,9 +42,12 @@ HALLUCINATIONS = re.compile(
 async def synth(text, voice, rate, pitch):
     import edge_tts
     audio = bytearray()
-    async for chunk in edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).stream():
-        if chunk["type"] == "audio":
-            audio.extend(chunk["data"])
+    async def raccogli():
+        async for chunk in edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).stream():
+            if chunk["type"] == "audio":
+                audio.extend(chunk["data"])
+    # Un tentativo che si pianta non deve bloccare tutto: dopo 6 secondi si riprova.
+    await asyncio.wait_for(raccogli(), timeout=6)
     return bytes(audio)
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,14 +82,14 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 return self.reply(400, {"error": "testo vuoto"})
             audio, last = None, None
-            for attempt in range(4):  # il servizio Microsoft ogni tanto risponde 403: riprova
+            for attempt in range(3):  # il servizio Microsoft ogni tanto risponde 403 o si pianta: riprova
                 try:
                     audio = asyncio.run(synth(text, p.get("voice") or "it-IT-GiuseppeMultilingualNeural",
                                               p.get("rate") or "+0%", p.get("pitch") or "+0Hz"))
                     if audio: break
                 except Exception as e:
                     last = e
-                    time.sleep(0.25 * (attempt + 1))
+                    time.sleep(0.2 * (attempt + 1))
             if not audio and last:
                 raise last
             if not audio:

@@ -5,11 +5,16 @@
   "license": "MIT",
   "description": "J.A.R.V.I.S. — assistente vocale personale in stile Iron Man",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "setup": "node setup.mjs",
     "start": "node server.mjs",
-    "start:lan": "node server.mjs --lan"
+    "start:lan": "node server.mjs --lan",
+    "start:veloce": "node server.mjs --veloce",
+    "test": "node --test",
+    "telefono:diagnosi": "node diagnosi-telefono.mjs"
   },
   "dependencies": {
     "three": "0.180.0"

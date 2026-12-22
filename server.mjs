@@ -5,7 +5,7 @@
 // Importa il server HTTP nativo di Node.js
 import { createServer } from "node:http";
 // Importa le funzioni asincrone per leggere/scrivere file e creare cartelle
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir, readdir } from "node:fs/promises";
 // Importa il controllo sincrono dell'esistenza di file/directory
 import { existsSync } from "node:fs";
 // Importa le utilità per manipolare percorsi ed estensioni in modo cross-platform
@@ -29,6 +29,23 @@ import * as ollama from "./cervello-ollama.mjs";
 import { tryCalc, sayNumber } from "./calcolo.mjs";
 // Importa il gestore della memoria persistente su file Markdown
 import { createMemory } from "./memoria.mjs";
+// Filtro dei tag <think> (in lib/ così si può provare con test automatici)
+import { createThinkStripper, creaFiltroEtichetta } from "./lib/think.mjs";
+// Telefonate con il telefono dell'utente (Mac+iPhone, Linux+Bluetooth) e rubrica
+import { creaBackend, creaTelefono, leggiContattiMac } from "./lib/telefono.mjs";
+import { leggiVcf, unisciContatti, cercaContatto, numeroInRubrica, normalizzaNumero } from "./lib/contatti.mjs";
+// Ricerca dei video di YouTube (per «riproduci …»)
+import { cercaVideo } from "./lib/youtube.mjs";
+// Data e ora risposte subito, senza AI
+import { rispostaDataOra } from "./lib/dataora.mjs";
+// Lettura/scrittura dei file di dati a prova di guasto (file temporaneo + rinomina)
+import { scriviFileSicuro, scriviJsonSicuro, leggiJsonSicuro } from "./lib/scrittura.mjs";
+// Controlli sui dati esterni e regole per gli strumenti dell'AI
+import { cleanHistory, sanitizeWindows, validaNuovoImpegno, creaGestoreCancellazione, MAX_EVENTI, MAX_RICORDI, MAX_TESTO_RICORDO } from "./lib/validazione.mjs";
+// Voce locale istantanea, senza internet (Mac: say; Linux: piper/espeak-ng; opzione npm run start:veloce)
+import { localeTTS, motoreLocale } from "./lib/voce-locale.mjs";
+// Regole pure per il salvataggio della configurazione
+import { urlValido, azioneCalendario, motoreVoce, applicaModifiche } from "./lib/configurazione.mjs";
 
 // Percorsi principali del progetto e della cartella data/
 const root = fileURLToPath(new URL("./", import.meta.url));
@@ -75,88 +92,8 @@ const SAURON_VOICE = {
 // ============================================================================
 // 1. FILTRO STREAMING PER TAG <think>...</think>
 // ============================================================================
-
-/**
- * Crea un filtro a stati che intercetta e scarta in tempo reale i blocchi
- * <think>...</think> e <thinking>...</thinking> emessi dai modelli reasoning
- * (es. DeepSeek-R1, Qwen3, QwQ) anche quando i tag arrivano spezzati su più token.
- * @param {function(string): void} onCleanText - Callback chiamata solo con testo visibile/parlato
- */
-function createThinkStripper(onCleanText) {
-  let inThink = false; // True mentre stiamo attraversando l'interno di <think>...</think>
-  let tagBuf = "";     // Buffer temporaneo per tag parziali a cavallo tra due token
-
-  // Elabora ogni singolo token ricevuto dallo stream LLM
-  const push = (chunk) => {
-    if (!chunk) return;
-    let data = tagBuf + chunk;
-    tagBuf = "";
-    let out = "";
-
-    while (data.length > 0) {
-      if (!inThink) {
-        // Cerca il prossimo carattere '<' nel testo
-        const lt = data.indexOf("<");
-        if (lt === -1) {
-          // Nessun '<' presente: tutto il blocco è testo pulito
-          out += data;
-          break;
-        }
-        // Emette subito la parte precedente a '<'
-        if (lt > 0) {
-          out += data.slice(0, lt);
-          data = data.slice(lt);
-        }
-        // Cerca la chiusura '>' del potenziale tag
-        const gt = data.indexOf(">");
-        if (gt === -1) {
-          // Tag non ancora chiuso: se può essere l'inizio di <think> lo trattiene nel buffer
-          if (/^<\/?(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)?$/i.test(data)) {
-            tagBuf = data;
-          } else {
-            out += data;
-          }
-          break;
-        }
-        // Estrae il tag completo <...>
-        const tag = data.slice(0, gt + 1);
-        if (/^<think(?:ing)?\b[^>]*>$/i.test(tag)) {
-          // Entra in modalità "think": scarterà tutto fino a </think>
-          inThink = true;
-          data = data.slice(gt + 1);
-        } else {
-          // Tag diverso da <think>: lo lascia passare e continua
-          out += tag;
-          data = data.slice(gt + 1);
-        }
-      } else {
-        // Siamo dentro <think>: cerca la chiusura </think> o </thinking>
-        const closeMatch = data.match(/<\/think(?:ing)?\s*>/i);
-        if (closeMatch) {
-          // Esce dalla modalità "think" e riprende a emettere ciò che segue
-          inThink = false;
-          data = data.slice(closeMatch.index + closeMatch[0].length);
-        } else {
-          // Trattiene solo gli ultimi 12 caratteri nel caso </think> sia spezzato a metà
-          if (data.length > 12) data = data.slice(-12);
-          tagBuf = data;
-          break;
-        }
-      }
-    }
-
-    // Invia al client solo i caratteri puliti fuori dai tag <think>
-    if (out) onCleanText(out);
-  };
-
-  // Svuota eventuali residui non-think a fine stream
-  const flush = () => {
-    if (!inThink && tagBuf) onCleanText(tagBuf);
-    tagBuf = "";
-  };
-
-  return { push, flush };
-}
+// Il filtro vive ora in lib/think.mjs (importato in cima al file), così si può
+// provare con test automatici senza avviare il server.
 
 // ============================================================================
 // 2. MONITORAGGIO CONNESSIONE INTERNET E FALLBACK TEMPORANEO SU OLLAMA
@@ -227,10 +164,12 @@ let db, secrets = {};
  * Carica dal disco data/jarvis.json, data/secrets.json e inizializza data/windows.json.
  */
 async function loadData() {
-  await mkdir(dataDir, { recursive: true });
-  try { db = JSON.parse(await readFile(dbFile, "utf8")); } catch { db = {}; }
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  // Se un file è illeggibile se ne salva una copia (.bak) invece di perderlo in silenzio.
+  db = (await leggiJsonSicuro(dbFile, {}, { etichetta: "data/jarvis.json" })).valore;
   db.settings = {
     addressAs: "signore",
+    idleSeconds: 60, // dopo quanti secondi senza dialogo Jarvis torna in attesa (0 = mai)
     ttsVoice: "it-IT-GiuseppeMultilingualNeural",
     ttsRate: "+4%",
     ttsPitch: "-3Hz",
@@ -239,34 +178,16 @@ async function loadData() {
   db.events ??= [];
   db.memories ??= [];
   await saveData();
-  try { secrets = JSON.parse(await readFile(secretsFile, "utf8")); } catch { secrets = {}; }
+  secrets = (await leggiJsonSicuro(secretsFile, {}, { etichetta: "data/secrets.json" })).valore;
   if (!existsSync(windowsFile)) {
-    await writeFile(windowsFile, JSON.stringify([], null, 2));
+    await scriviJsonSicuro(windowsFile, []);
   }
 }
 
-const saveData = () => writeFile(dbFile, JSON.stringify(db, null, 2));
-const saveSecrets = () => writeFile(secretsFile, JSON.stringify(secrets, null, 2));
+// Scritture "atomiche": mai un file a metà. I segreti sono leggibili solo dal proprietario (0o600).
+const saveData = () => scriviJsonSicuro(dbFile, db);
+const saveSecrets = () => scriviJsonSicuro(secretsFile, secrets, { riservato: true });
 const key = (name) => process.env[name] || secrets[name] || "";
-
-/**
- * Normalizza e limita i campi delle finestre prima di salvarle su disco.
- */
-function sanitizeWindows(rawList) {
-  if (!Array.isArray(rawList)) return [];
-  return rawList.slice(0, 60).map((w, i) => ({
-    id: String(w?.id || `win-${i}`),
-    tag: String(w?.tag || "MODULO OLOGRAFICO").slice(0, 80),
-    title: String(w?.title || "PANNELLO DATI").slice(0, 120),
-    content: typeof w?.content === "string" ? w.content.slice(0, 20000) : "",
-    editable: !!w?.editable,
-    x: Number.isFinite(Number(w?.x)) ? Math.round(Number(w.x)) : 90,
-    y: Number.isFinite(Number(w?.y)) ? Math.round(Number(w.y)) : 110,
-    width: Number.isFinite(Number(w?.width)) ? Math.max(240, Math.min(3840, Math.round(Number(w.width)))) : 340,
-    height: Number.isFinite(Number(w?.height)) ? Math.max(150, Math.min(2160, Math.round(Number(w.height)))) : 220,
-    zIndex: Number.isFinite(Number(w?.zIndex)) ? Math.round(Number(w.zIndex)) : 61 + i,
-  }));
-}
 
 async function loadSavedWindows() {
   try {
@@ -281,7 +202,7 @@ async function loadSavedWindows() {
 async function saveWindows(rawList) {
   await mkdir(dataDir, { recursive: true });
   const clean = sanitizeWindows(rawList);
-  await writeFile(windowsFile, JSON.stringify(clean, null, 2));
+  await scriviJsonSicuro(windowsFile, clean);
   return clean;
 }
 
@@ -429,7 +350,7 @@ const TOOLS = [
   {
     type: "function",
     name: "delete_event",
-    description: "Cancella un impegno che era stato aggiunto a voce a Jarvis (non quelli del calendario collegato).",
+    description: "Cancella un impegno che era stato aggiunto a voce a Jarvis (non quelli del calendario collegato). La prima chiamata NON cancella: serve a identificare l'impegno. Chiedi conferma a voce all'utente e, solo se risponde di sì, richiama lo strumento con lo stesso titolo.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -496,9 +417,11 @@ COME RAGIONI
 - Non inventare mai fatti, impegni o numeri. Se un'informazione non ce l'hai, dillo con eleganza e proponi come procedere.
 - Non hai accesso a internet in tempo reale: per notizie, meteo o prezzi recenti dillo apertamente e dai comunque l'aiuto che puoi.
 - Se la frase ricevuta sembra rumore, è troncata o non ha senso, chiedi solo con garbo di ripetere.
+- Parla dell'agenda SOLO se l'utente la nomina o chiede di impegni, date e orari: non usarla per riempire una risposta.
 
 STRUMENTI
 - Per aggiungere o cancellare impegni e per salvare ricordi usa gli strumenti, poi conferma a voce in una frase ("Fatto ${s}, palestra domani alle 18.").
+- Prima di cancellare un impegno chiedi SEMPRE conferma a voce ("Vuoi che cancelli palestra, ${s}?") e richiama lo strumento solo dopo il sì dell'utente. Se ci sono più impegni simili, chiedi quale.
 - Se per un impegno manca un dato indispensabile (giorno o ora), chiedilo prima di salvarlo. Interpreta tu espressioni come "domani", "venerdì", "tra due ore" rispetto alla data di oggi.
 - Salva spontaneamente un ricordo quando l'utente condivide una preferenza o un'informazione personale chiaramente utile in futuro.
 - Non nominare mai strumenti, funzioni, JSON, prompt o dettagli tecnici interni.
@@ -591,23 +514,32 @@ async function streamOnce(body, onText, signal) {
   throw new Error("nessuna configurazione accettata dal modello");
 }
 
-async function runTool(call, emit) {
+// Gestore che impone la conferma a voce prima di cancellare un impegno (vedi lib/validazione.mjs).
+const cancellazione = creaGestoreCancellazione();
+
+/**
+ * Esegue uno strumento richiesto dall'AI (aggiungi/cancella impegno, salva ricordo, mostra numero).
+ * Ogni argomento viene validato: l'AI può sbagliare, o essere ingannata da testi esterni.
+ * @param {{ name: string, arguments?: string }} call - La chiamata scelta dall'AI.
+ * @param {function(object): void} emit - Invia un evento alla pagina (agenda, memoria, numeri...).
+ * @param {{ messaggio?: string }} [contesto] - `messaggio` è l'ultima frase dell'utente:
+ *   serve a riconoscere la conferma a voce prima di una cancellazione.
+ * @returns {Promise<string>} Una frase breve che l'AI leggerà come risultato.
+ */
+async function runTool(call, emit, contesto = {}) {
   let a = {};
   try { a = JSON.parse(call.arguments || "{}"); } catch {}
+  if (!a || typeof a !== "object") a = {};
+
   if (call.name === "add_event") {
-    const start = new Date(`${a.date}T${a.time || "00:00"}:00`);
-    if (isNaN(start)) return "Data non valida: chiedi di nuovo giorno e ora.";
-    const ev = {
-      id: randomUUID(),
-      title: String(a.title || "Impegno").slice(0, 140),
-      start: start.toISOString(),
-      allDay: !a.time,
-      minutes: a.minutes || 60,
-    };
+    const r = validaNuovoImpegno(a);
+    if (!r.ok) return r.messaggio;
+    if (db.events.length >= MAX_EVENTI) return "L'agenda locale è piena: chiedi all'utente di cancellare qualche impegno vecchio.";
+    const ev = { id: randomUUID(), ...r.evento };
     db.events.push(ev);
     await saveData();
     emit({ type: "agenda", ...(await todayAgenda()) });
-    return `Salvato: ${ev.title}, ${start.toLocaleString("it-IT", {
+    return `Salvato: ${ev.title}, ${r.inizio.toLocaleString("it-IT", {
       weekday: "long",
       day: "numeric",
       month: "long",
@@ -616,18 +548,23 @@ async function runTool(call, emit) {
     })}.`;
   }
   if (call.name === "delete_event") {
-    const q = String(a.title || "").toLowerCase();
-    const idx = db.events.findIndex((e) => e.title.toLowerCase().includes(q));
-    if (idx < 0) return "Nessun impegno aggiunto a voce con quel titolo. Quelli del calendario collegato vanno modificati dal calendario stesso.";
-    const [ev] = db.events.splice(idx, 1);
+    const esito = cancellazione.gestisci(db.events, a.title, contesto.messaggio);
+    if (esito.tipo === "vuoto") return "Manca il titolo: chiedi all'utente quale impegno vuole cancellare.";
+    if (esito.tipo === "nessuno") return "Nessun impegno aggiunto a voce con quel titolo. Quelli del calendario collegato vanno modificati dal calendario stesso.";
+    if (esito.tipo === "molti") return `Ci sono più impegni simili: ${esito.titoli.join("; ")}. Chiedi all'utente quale vuole cancellare.`;
+    if (esito.tipo === "chiedi") {
+      return `Non ho ancora cancellato niente. Chiedi all'utente di confermare a voce di voler cancellare "${esito.evento.title}". Se risponde di sì, richiama questo strumento con lo stesso titolo.`;
+    }
+    db.events.splice(esito.indice, 1);
     await saveData();
     emit({ type: "agenda", ...(await todayAgenda()) });
-    return `Cancellato: ${ev.title}.`;
+    return `Cancellato: ${esito.evento.title}.`;
   }
   if (call.name === "save_memory") {
-    const text = String(a.text || "").trim();
+    const text = String(a.text || "").replace(/\s+/g, " ").trim().slice(0, MAX_TESTO_RICORDO);
     if (!text) return "Niente da salvare.";
     db.memories.unshift({ id: randomUUID(), text, createdAt: new Date().toISOString() });
+    if (db.memories.length > MAX_RICORDI) db.memories.length = MAX_RICORDI; // si tengono i più recenti
     await saveData();
     await memory.addFact(text);
     emit({ type: "memory", text });
@@ -640,19 +577,12 @@ async function runTool(call, emit) {
         id: `n${Date.now()}`,
         label: String(a.label || "").toUpperCase().slice(0, 40),
         value: Number(a.value) || 0,
-        suffix: a.suffix || "",
+        suffix: String(a.suffix || "").slice(0, 10),
       },
     });
     return "Mostrato.";
   }
   return "Strumento sconosciuto.";
-}
-
-function cleanHistory(h) {
-  return (Array.isArray(h) ? h : [])
-    .filter((m) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string" && m.content.trim())
-    .slice(-12)
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
 }
 
 /**
@@ -678,6 +608,20 @@ async function think(message, history, emit, signal) {
     return;
   }
 
+  // Data e ora: il computer le conosce, non serve (né conviene) chiederle a un'AI.
+  const dataOra = rispostaDataOra(message);
+  if (dataOra) {
+    const said = `${dataOra.replace(/\.$/, "")}, ${s}.`;
+    emit({ type: "brain", via: "jarvis/orologio", provider: "OROLOGIO", model: "istantaneo", switched: false, hops: 0, from: "" });
+    emit({ type: "delta", text: said });
+    await memory.afterTurn([...past, { role: "user", content: message }, { role: "assistant", content: said }], {
+      via: "jarvis/orologio",
+      provider: "OROLOGIO",
+      model: "istantaneo",
+    }).catch(() => {});
+    return;
+  }
+
   // Carica memorie e impegni dei prossimi 7 giorni
   const [mem, ag] = await Promise.all([memory.forPrompt(), agenda(7)]);
   if (mem.facts.length) emit({ type: "context", retrieved: mem.facts.length });
@@ -692,8 +636,17 @@ async function think(message, history, emit, signal) {
     emit({ type: "delta", text: cleanChunk });
   };
 
-  // Passa tutti i token grezzi del modello attraverso il filtro anti-thinking
-  const stripper = createThinkStripper(emitCleanDelta);
+  // Passa tutti i token grezzi del modello attraverso il filtro anti-thinking e quello
+  // dell'etichetta «Jarvis:» (i modelli piccoli la scrivono come in un copione).
+  const etichetta = creaFiltroEtichetta(emitCleanDelta);
+  const stripperBase = createThinkStripper(etichetta.push);
+  const stripper = {
+    push: stripperBase.push,
+    flush() {
+      stripperBase.flush();
+      etichetta.flush();
+    },
+  };
   const onText = (rawToken) => stripper.push(rawToken);
   const remember = (brain) =>
     memory.afterTurn([...past, { role: "user", content: message }, { role: "assistant", content: said }], brain).catch(() => {});
@@ -732,7 +685,7 @@ async function think(message, history, emit, signal) {
       ];
       for (const c of out.calls) {
         emit({ type: "tool", name: c.name });
-        messages.push({ role: "tool", tool_call_id: c.id, content: await runTool(c, emit) });
+        messages.push({ role: "tool", tool_call_id: c.id, content: await runTool(c, emit, { messaggio: message }) });
       }
     }
     stripper.flush();
@@ -771,7 +724,7 @@ async function think(message, history, emit, signal) {
       ];
       for (const c of out.calls) {
         emit({ type: "tool", name: c.name });
-        messages.push({ role: "tool", tool_call_id: c.id, content: await runTool(c, emit) });
+        messages.push({ role: "tool", tool_call_id: c.id, content: await runTool(c, emit, { messaggio: message }) });
       }
     }
     stripper.flush();
@@ -796,7 +749,7 @@ async function think(message, history, emit, signal) {
     const outputs = [];
     for (const c of calls) {
       emit({ type: "tool", name: c.name });
-      outputs.push({ type: "function_call_output", call_id: c.call_id, output: await runTool(c, emit) });
+      outputs.push({ type: "function_call_output", call_id: c.call_id, output: await runTool(c, emit, { messaggio: message }) });
     }
     input = [...input, ...items, ...outputs];
   }
@@ -906,26 +859,104 @@ async function elevenTTS(text, quality, apiKey = key("ELEVENLABS_API_KEY")) {
   }
 }
 
+// Il servizio vocale gratuito (Microsoft) rifiuta o rallenta quando riceve troppe richieste
+// insieme: le frasi di una risposta partivano tutte in parallelo. Ora al massimo 2 alla volta,
+// in ordine di arrivo, così la prima frase non resta indietro e i rifiuti diminuiscono.
+const FREE_TTS_PARALLELE = 2;
+let freeTtsAttive = 0;
+const freeTtsCoda = [];
+function freeTtsSlot() {
+  if (freeTtsAttive < FREE_TTS_PARALLELE) {
+    freeTtsAttive++;
+    return Promise.resolve();
+  }
+  return new Promise((ok) => freeTtsCoda.push(ok));
+}
+function freeTtsLibera() {
+  const prossimo = freeTtsCoda.shift();
+  if (prossimo) prossimo(); // il posto passa direttamente al successivo
+  else freeTtsAttive--;
+}
+
 async function freeTTS(text, profile = null) {
   const s = db.settings;
   const cfg = profile || { voice: s.ttsVoice, rate: s.ttsRate, pitch: s.ttsPitch };
-  const r = await fetch(`${VOICE_URL}/tts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice: cfg.voice, rate: cfg.rate, pitch: cfg.pitch }),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!r.ok) throw new Error(`voce neurale non disponibile (${r.status})`);
-  return Buffer.from(await r.arrayBuffer());
+  await freeTtsSlot();
+  try {
+    let ultimo;
+    for (let tentativo = 0; tentativo < 2; tentativo++) {
+      try {
+        const r = await fetch(`${VOICE_URL}/tts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, voice: cfg.voice, rate: cfg.rate, pitch: cfg.pitch }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!r.ok) throw new Error(`voce neurale non disponibile (${r.status})`);
+        return Buffer.from(await r.arrayBuffer());
+      } catch (e) {
+        ultimo = e;
+      }
+    }
+    throw ultimo;
+  } finally {
+    freeTtsLibera();
+  }
 }
 
+// Voce locale attiva? Con `--veloce` (npm run start:veloce) o JARVIS_VOICE=locale.
+const VOCE_LOCALE = () =>
+  process.argv.includes("--veloce") || ["locale", "mac"].includes(process.env.JARVIS_VOICE) || ["locale", "mac"].includes(secrets.VOICE_ENGINE);
+
+// ---------------------------------------------------------------------------
+// Telefono e rubrica
+// ---------------------------------------------------------------------------
+// Il collegamento si sceglie da solo (Mac → iPhone, Linux → Bluetooth/oFono). Per forzarlo:
+// JARVIS_PHONE=mac|ofono|simulato|nessuno (o PHONE_BACKEND in data/secrets.json).
+let telefonoObj = null;
+const telefono = () => (telefonoObj ??= creaTelefono(creaBackend(process.env.JARVIS_PHONE || secrets.PHONE_BACKEND || "auto")));
+
+// La rubrica sta sul computer: file .vcf in data/ (esportato dall'iPhone/iCloud/Google) e,
+// su Mac, l'app Contatti. Non viene mai mandata a nessuna AI.
+let contattiVcf = { t: 0, lista: [] };
+let contattiMac = [];
+async function contatti() {
+  if (Date.now() - contattiVcf.t > 30_000) {
+    const file = [join(dataDir, "contatti.vcf")];
+    try {
+      for (const f of await readdir(join(dataDir, "contatti"))) if (/\.vcf$/i.test(f)) file.push(join(dataDir, "contatti", f));
+    } catch {}
+    const liste = [];
+    for (const f of file) {
+      try {
+        liste.push(leggiVcf(await readFile(f, "utf8"), db.settings.phoneCountry || "+39"));
+      } catch {}
+    }
+    contattiVcf = { t: Date.now(), lista: unisciContatti(...liste) };
+  }
+  return unisciContatti(contattiVcf.lista, contattiMac);
+}
+async function aggiornaContattiMac() {
+  try {
+    contattiMac = await leggiContattiMac({ normalizza: (n) => normalizzaNumero(n, db.settings.phoneCountry || "+39") });
+    console.log(`[telefono] contatti del Mac letti: ${contattiMac.length}`);
+  } catch (e) {
+    console.warn(`[telefono] contatti del Mac non letti (${e.message}). Si usa solo data/contatti.vcf`);
+  }
+}
+
+const ricercheYoutube = new Map(); // ricerca → { t, results }: 10 minuti di memoria
 const ttsCache = new Map();
 function tts(text, quality = "fast", theme = "jarvis") {
   const isSauronFree = theme === "sauron" && process.env.JARVIS_VOICE !== "voicestudio" && secrets.VOICE_ENGINE !== "voicestudio";
   const useStudio = !isSauronFree && (process.env.JARVIS_VOICE === "voicestudio" || secrets.VOICE_ENGINE === "voicestudio");
-  const useEleven = !isSauronFree && !useStudio && key("ELEVENLABS_API_KEY") && Date.now() > elevenDown;
+  // Voce locale: istantanea e senza internet (opzione `npm run start:veloce`).
+  const useMac = !isSauronFree && !useStudio && VOCE_LOCALE();
+  const useEleven = !isSauronFree && !useStudio && !useMac && key("ELEVENLABS_API_KEY") && Date.now() > elevenDown;
 
-  const tag = isSauronFree
+  const tag = useMac
+    ? `locale|${process.env.JARVIS_LOCAL_ENGINE || "auto"}|${process.env.JARVIS_MAC_VOICE || ""}|${process.env.JARVIS_MAC_RATE || ""}`
+    : isSauronFree
     ? `sauron-free|${SAURON_VOICE.voice}|${SAURON_VOICE.rate}|${SAURON_VOICE.pitch}`
     : useStudio
     ? `vs|${VOICESTUDIO_URL}|${VOICESTUDIO_MODEL}|${currentVoiceStudioVoice()}`
@@ -938,7 +969,13 @@ function tts(text, quality = "fast", theme = "jarvis") {
   const file = join(ttsDir, `${id}.mp3`);
   const p = readFile(file).catch(async () => {
     let audio;
-    if (isSauronFree) {
+    const t0 = Date.now();
+    if (useMac) {
+      audio = await localeTTS(text).catch((e) => {
+        console.warn(`[voce] voce locale non disponibile (${e.message}) -> voce gratuita`);
+        return freeTTS(text);
+      });
+    } else if (isSauronFree) {
       audio = await freeTTS(text, SAURON_VOICE);
     } else if (useStudio) {
       try {
@@ -961,7 +998,9 @@ function tts(text, quality = "fast", theme = "jarvis") {
     } else {
       audio = await freeTTS(text);
     }
-    await mkdir(ttsDir, { recursive: true }).then(() => writeFile(file, audio)).catch(() => {});
+    // Tempo di sintesi di ogni frase (solo quelle non già in cache): serve a capire dove si perde tempo.
+    console.log(`[voce] ${useMac ? "locale" : isSauronFree ? "sauron" : useStudio ? "voicestudio" : useEleven ? "elevenlabs" : "gratuita"} ${Date.now() - t0} ms · "${text.slice(0, 40)}"`);
+    await mkdir(ttsDir, { recursive: true }).then(() => scriviFileSicuro(file, audio)).catch(() => {});
     return audio;
   });
   ttsCache.set(id, p);
@@ -971,6 +1010,8 @@ function tts(text, quality = "fast", theme = "jarvis") {
 }
 
 async function warmBriefing(attempt = 0) {
+  // Con la voce locale ogni frase è pronta in un istante: non serve preparare nulla in anticipo.
+  if (VOCE_LOCALE() && (await motoreLocale())) return;
   if (process.env.JARVIS_VOICE === "voicestudio" || secrets.VOICE_ENGINE === "voicestudio") return;
   try {
     const lines = (await briefing()).lines;
@@ -1028,35 +1069,69 @@ async function setupStatus() {
   };
 }
 
+/**
+ * Salva la configurazione ricevuta da POST /api/setup.
+ *
+ * Principio: PRIMA si verifica, POI si salva. Ogni gruppo (cervello, voce,
+ * calendario) raccoglie le sue modifiche e le scrive nei segreti solo se la sua
+ * verifica è andata bene. Così un valore sbagliato non finisce mai in
+ * data/secrets.json (dove avrebbe la precedenza su quello giusto), e un
+ * salvataggio parziale non cancella ciò che non è stato toccato.
+ *
+ * @param {object} b - Corpo della richiesta (scelte dell'utente).
+ * @returns {Promise<{ ok: boolean, errors: object, status: object, briefing: object }>}
+ */
 async function applySetup(b) {
   const errors = {};
-  if (["free", "openai", "ollama"].includes(b.brain)) secrets.BRAIN = b.brain;
-  if (typeof b.freeKey === "string" && b.freeKey.trim()) secrets.FREELLM_API_KEY = b.freeKey.trim();
-  if (typeof b.freeUrl === "string" && b.freeUrl.trim()) secrets.FREELLM_URL = b.freeUrl.trim();
+  const cervello = { set: {}, remove: [] };
+  const voce = { set: {}, remove: [] };
+  const calendario = { set: {}, remove: [] };
 
-  if (b.brain === "free") {
-    const st = await free.status(secrets);
-    if (!st.online) errors.free = "FreeLLMAPI non risponde: è acceso? Cerca la sua icona vicino all'orologio.";
-    else if (!st.keyOk) errors.free = "Chiave di FreeLLMAPI non valida: copiala di nuovo dall'icona (Copy Key).";
-    else if (!st.ready) errors.free = "FreeLLMAPI è acceso ma non ha ancora nessuna AI pronta: aggiungi almeno una chiave gratuita.";
+  // ---- 1. Cervello AI -------------------------------------------------------
+  const scelta = ["free", "openai", "ollama"].includes(b.brain) ? b.brain : null;
+  if (scelta) cervello.set.BRAIN = scelta;
+  let nuovaChiaveOpenai = false;
+  let modelloOllama = "";
+
+  if (scelta === "free") {
+    const chiave = typeof b.freeKey === "string" ? b.freeKey.trim() : "";
+    const indirizzo = typeof b.freeUrl === "string" ? b.freeUrl.trim() : "";
+    if (indirizzo && !urlValido(indirizzo)) {
+      errors.free = "L'indirizzo di FreeLLMAPI non è valido: deve iniziare con http:// o https://.";
+    } else {
+      // Si prova con i valori nuovi SENZA salvarli: li si salva solo se funzionano.
+      const prova = { ...secrets };
+      if (chiave) prova.FREELLM_API_KEY = chiave;
+      if (indirizzo) prova.FREELLM_URL = indirizzo;
+      const st = await free.status(prova);
+      if (!st.online) errors.free = "FreeLLMAPI non risponde: è acceso? Cerca la sua icona vicino all'orologio.";
+      else if (!st.keyOk) errors.free = "Chiave di FreeLLMAPI non valida: copiala di nuovo dall'icona (Copy Key).";
+      else if (!st.ready) errors.free = "FreeLLMAPI è acceso ma non ha ancora nessuna AI pronta: aggiungi almeno una chiave gratuita.";
+      else {
+        if (chiave) cervello.set.FREELLM_API_KEY = chiave;
+        if (indirizzo) cervello.set.FREELLM_URL = indirizzo;
+      }
+    }
   }
 
-  if (b.brain !== "free" && typeof b.openaiKey === "string" && b.openaiKey.trim()) {
-    const k = b.openaiKey.trim();
+  const chiaveOpenai = typeof b.openaiKey === "string" ? b.openaiKey.trim() : "";
+  if (scelta !== "free" && chiaveOpenai) {
     const r = await fetch(`${OPENAI_URL}/models`, {
-      headers: { Authorization: `Bearer ${k}` },
+      headers: { Authorization: `Bearer ${chiaveOpenai}` },
       signal: AbortSignal.timeout(10000),
     }).catch(() => null);
     if (r?.ok) {
-      secrets.OPENAI_API_KEY = k;
-      chosenModel = null;
-      reasoningEffort = undefined;
+      cervello.set.OPENAI_API_KEY = chiaveOpenai;
+      nuovaChiaveOpenai = true;
     } else {
       errors.openai = r?.status === 401 ? "Chiave non valida." : "Non riesco a verificare la chiave (controlla la connessione).";
     }
   }
+  if (scelta === "openai" && !errors.openai && !chiaveOpenai && !key("OPENAI_API_KEY")) {
+    errors.openai = "Per usare OpenAI serve la chiave: incollala nel campo qui sopra.";
+  }
 
-  if (b.brain === "ollama") {
+  if (scelta === "ollama") {
     const st = await ollama.status();
     if (!st.online) {
       errors.ollama = "Ollama non risponde. Verifica che sia avviato.";
@@ -1064,66 +1139,72 @@ async function applySetup(b) {
       errors.ollama = "Ollama è attivo ma non ha modelli installati. Esegui `ollama pull <modello>`.";
     } else {
       const model = String(b.ollamaModel || "").trim();
-      if (model && !st.models.includes(model)) {
-        errors.ollama = "Il modello selezionato non è installato in Ollama.";
-      } else {
-        db.settings.ollamaModel = model || st.models[0];
-        await saveData();
-      }
+      if (model && !st.models.includes(model)) errors.ollama = "Il modello selezionato non è installato in Ollama.";
+      else modelloOllama = model || st.models[0];
     }
   }
 
-  const voiceEngine = ["free", "eleven", "voicestudio"].includes(b.voiceEngine)
-    ? b.voiceEngine
-    : ["free", "eleven", "voicestudio"].includes(b.voice)
-    ? b.voice
-    : b.useFreeVoice
-    ? "free"
-    : "eleven";
+  if (!errors.free && !errors.openai && !errors.ollama) {
+    applicaModifiche(secrets, cervello);
+    if (nuovaChiaveOpenai) {
+      chosenModel = null;
+      reasoningEffort = undefined;
+    }
+    if (modelloOllama) {
+      db.settings.ollamaModel = modelloOllama;
+      await saveData();
+    }
+  }
 
-  if (voiceEngine === "voicestudio") {
+  // ---- 2. Voce (se la richiesta non ne parla, resta com'è) -------------------
+  const motore = motoreVoce(b);
+  let nuovaChiaveEleven = false;
+
+  if (motore === "voicestudio") {
     if (!(await voiceStudioOnline())) {
       errors.voicestudio = "VoiceStudio non risponde su http://127.0.0.1:3900. Avvialo prima di attivare.";
     } else {
-      secrets.VOICE_ENGINE = "voicestudio";
-      const vsVoice =
-        typeof b.voiceStudioVoice === "string" && b.voiceStudioVoice.trim()
-          ? b.voiceStudioVoice.trim()
-          : "default";
-      secrets.VOICESTUDIO_VOICE = vsVoice;
-      ttsCache.clear();
+      const nome = typeof b.voiceStudioVoice === "string" && b.voiceStudioVoice.trim() ? b.voiceStudioVoice.trim() : "default";
+      voce.set.VOICE_ENGINE = "voicestudio";
+      voce.set.VOICESTUDIO_VOICE = nome;
     }
-  } else if (voiceEngine === "eleven") {
-    delete secrets.VOICE_ENGINE;
-    delete secrets.VOICESTUDIO_VOICE;
+  } else if (motore === "eleven") {
+    voce.remove = ["VOICE_ENGINE", "VOICESTUDIO_VOICE"];
     const rawElKey = b.elevenlabsKey ?? b.elevenKey;
     if (typeof rawElKey === "string" && rawElKey.trim()) {
       const k = rawElKey.trim();
       try {
-        await elevenTTS("Ok.", "fast", k);
-        secrets.ELEVENLABS_API_KEY = k;
-        elevenDown = 0;
-        ttsCache.clear();
+        await elevenTTS("Ok.", "fast", k); // prova reale: si salva solo se funziona
+        voce.set.ELEVENLABS_API_KEY = k;
+        nuovaChiaveEleven = true;
       } catch (e) {
         errors.elevenlabs = e.status === 401 ? "Chiave non valida." : `ElevenLabs non risponde: ${e.message.slice(0, 120)}`;
       }
     }
-  } else {
-    delete secrets.VOICE_ENGINE;
-    delete secrets.VOICESTUDIO_VOICE;
-    delete secrets.ELEVENLABS_API_KEY;
-    ttsCache.clear();
+  } else if (motore === "free") {
+    voce.remove = ["VOICE_ENGINE", "VOICESTUDIO_VOICE", "ELEVENLABS_API_KEY"];
   }
 
-  if (typeof b.calendarUrl === "string") {
-    const u = b.calendarUrl.trim();
-    if (!u) delete secrets.CALENDAR_ICS_URL;
-    else {
-      const cal = await loadCalendar(u, { maxAgeMs: 0 });
-      if (cal.error) errors.calendar = `Link non valido: ${cal.error}`;
-      else secrets.CALENDAR_ICS_URL = u;
+  if (motore && !errors.voicestudio && !errors.elevenlabs) {
+    applicaModifiche(secrets, voce);
+    if (nuovaChiaveEleven) elevenDown = 0;
+    if (motore !== "eleven" || nuovaChiaveEleven) ttsCache.clear();
+  }
+
+  // ---- 3. Calendario (un campo vuoto NON lo cancella: serve "calendarUnlink") ----
+  const cal = azioneCalendario(b);
+  if (cal.tipo === "scollega") {
+    calendario.remove.push("CALENDAR_ICS_URL");
+  } else if (cal.tipo === "collega") {
+    if (!urlValido(cal.url, ["http:", "https:", "webcal:"])) {
+      errors.calendar = "Link non valido: deve iniziare con https:// o webcal://.";
+    } else {
+      const caricato = await loadCalendar(cal.url, { maxAgeMs: 0 });
+      if (caricato.error) errors.calendar = `Link non valido: ${caricato.error}`;
+      else calendario.set.CALENDAR_ICS_URL = cal.url;
     }
   }
+  if (!errors.calendar) applicaModifiche(secrets, calendario);
 
   await saveSecrets();
   if (!Object.keys(errors).length) warmBriefing();
@@ -1155,6 +1236,11 @@ await loadData();
 await memory.init(db.memories);
 await checkInternetAndFallback({ force: true });
 setTimeout(warmBriefing, 800);
+// Rubrica del Mac: si legge una volta all'avvio e poi ogni 10 minuti (può richiedere qualche secondo).
+if (telefono().backend.nome === "mac") {
+  setTimeout(aggiornaContattiMac, 1500);
+  setInterval(aggiornaContattiMac, 10 * 60_000);
+}
 setTimeout(() => brainMode() === "openai" && key("OPENAI_API_KEY") && pickModel(), 1200);
 // Controlla la connessione Internet ogni 60 secondi anche lato server
 setInterval(() => {
@@ -1170,7 +1256,7 @@ createServer(async (req, res) => {
     if (p === "/api/bootstrap") {
       const [b, setup] = await Promise.all([briefing(), setupStatus()]);
       return send(res, 200, {
-        settings: { addressAs: db.settings.addressAs },
+        settings: { addressAs: db.settings.addressAs, idleSeconds: db.settings.idleSeconds },
         setup,
         briefing: b,
         memories: (await memory.forPrompt()).facts.slice(-5).reverse().map((text) => ({ text })),
@@ -1206,6 +1292,56 @@ createServer(async (req, res) => {
     if (p === "/api/setup" && req.method === "POST") return send(res, 200, await applySetup(await json(req)));
     if (p === "/api/briefing") return send(res, 200, await briefing());
     if (p === "/api/agenda") return send(res, 200, await todayAgenda());
+
+    // Ricerca video YouTube: restituisce fino a 6 candidati, il primo è il più adatto.
+    if (p === "/api/youtube/search" && req.method === "GET") {
+      const q = (u.searchParams.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!q) return send(res, 400, { error: "richiesta vuota" });
+      const chiave = q.toLowerCase();
+      const dallaCache = ricercheYoutube.get(chiave);
+      if (dallaCache && Date.now() - dallaCache.t < 10 * 60_000) return send(res, 200, { results: dallaCache.results });
+      try {
+        const results = await cercaVideo(q, { apiKey: key("YOUTUBE_API_KEY") });
+        if (results.length) {
+          ricercheYoutube.set(chiave, { t: Date.now(), results });
+          if (ricercheYoutube.size > 100) ricercheYoutube.delete(ricercheYoutube.keys().next().value);
+        }
+        console.log(`[youtube] «${q}» → ${results.length} risultati${results[0] ? ` · ${results[0].title}` : ""}`);
+        return send(res, 200, { results });
+      } catch (e) {
+        console.warn(`[youtube] ricerca non riuscita: ${e.message}`);
+        return send(res, 502, { error: "YouTube non raggiungibile" });
+      }
+    }
+
+    // Telefono: cerca un contatto per nome (esito: nessuno / sicuro / conferma / scelta)
+    if (p === "/api/telefono/cerca" && req.method === "GET") {
+      const t = telefono();
+      const disp = await t.disponibile();
+      const rubrica = await contatti();
+      const r = cercaContatto(rubrica, (u.searchParams.get("q") || "").slice(0, 80));
+      return send(res, 200, { disponibile: disp.ok, motivo: disp.motivo || "", backend: t.backend.nome, contatti: rubrica.length, ...r });
+    }
+    // Telefono: avvia la chiamata. Si può chiamare SOLO un numero che sta in rubrica.
+    if (p === "/api/telefono/chiama" && req.method === "POST") {
+      const b = await json(req);
+      const numero = normalizzaNumero(String(b.numero || ""), db.settings.phoneCountry || "+39");
+      if (!numero || !numeroInRubrica(await contatti(), numero)) return send(res, 400, { error: "numero non presente in rubrica" });
+      try {
+        const stato = await telefono().chiama(String(b.nome || "").slice(0, 80), numero);
+        console.log(`[telefono] chiamata avviata (${stato.backend}) → ${stato.nome}`);
+        return send(res, 200, stato);
+      } catch (e) {
+        console.warn(`[telefono] chiamata non riuscita: ${e.message}`);
+        return send(res, 502, { error: e.message });
+      }
+    }
+    if (p === "/api/telefono/stato" && req.method === "GET") return send(res, 200, await telefono().stato());
+    if (p === "/api/telefono/termina" && req.method === "POST") {
+      const s = await telefono().termina();
+      console.log(`[telefono] chiamata terminata${s.errore ? ` (${s.errore})` : ""}`);
+      return send(res, 200, s);
+    }
 
     // Endpoint sintesi vocale MP3
     if (p === "/api/tts" && req.method === "POST") {

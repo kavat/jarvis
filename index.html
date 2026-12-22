@@ -65,20 +65,13 @@
     <p id="says"></p>
   </div>
 
+  <!-- Indicatore del microfono: dice se Jarvis ti sta ascoltando o no -->
+  <div id="micState" data-stato="spento" role="status" aria-live="polite"><i></i><span>MIC…</span></div>
+
   <!-- Suggerimento wake word e barra del livello microfono -->
   <div id="hint">
     <span>DÌ</span><b>«CIAO JARVIS»</b>
     <div class="mic"><i id="micBar"></i></div>
-  </div>
-
-  <!-- Schermata iniziale di attivazione per sbloccare AudioContext, microfono e webcam -->
-  <div id="gate">
-    <div class="gate-inner">
-      <div class="gate-ring"></div>
-      <b>J.A.R.V.I.S.</b>
-      <span id="gateText">CLICCA PER INIZIALIZZARE</span>
-      <small>Abilita microfono e audio · schermo intero</small>
-    </div>
   </div>
 
   <!-- Configurazione guidata: si apre al primo avvio o tramite il pulsante CONFIGURA -->
@@ -118,7 +111,7 @@
           <small class="state" id="freeState"></small>
           <ol class="howto">
             <li>Installa <b>FreeLLMAPI</b> (gratis, open source): <a href="https://github.com/tashfeenahmed/freellmapi/releases/latest" target="_blank" rel="noopener">scarica per Windows o Mac ↗</a>. Resta acceso con un'icona vicino all'orologio.</li>
-            <li>Apri <a id="freeDash" href="http://localhost:31415" target="_blank" rel="noopener">il pannello di FreeLLMAPI ↗</a>, vai su <b>Keys</b> e incolla almeno una chiave gratuita. Più ne metti, più Jarvis ha cervelli di riserva:
+            <li>Apri <a id="freeDash" href="http://localhost:3001" target="_blank" rel="noopener">il pannello di FreeLLMAPI ↗</a>, vai su <b>Keys</b> e incolla almeno una chiave gratuita. Più ne metti, più Jarvis ha cervelli di riserva:
               <span class="keys">
                 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google ↗</a>
                 <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq ↗</a>
@@ -193,7 +186,10 @@
             <p>Incolla il link privato del tuo calendario: Jarvis conoscerà i tuoi impegni.</p>
           </div>
         </div>
-        <div class="field"><input id="calendarUrl" type="password" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" spellcheck="false"></div>
+        <div class="field">
+          <input id="calendarUrl" type="password" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" spellcheck="false">
+          <button type="button" class="btn" id="calendarUnlink">SCOLLEGA</button>
+        </div>
         <small class="state" id="calendarState"></small>
         <details>
           <summary>Dove trovo il link?</summary>
@@ -232,7 +228,7 @@
     <button type="button" id="setupBtn"><i id="aiDot"></i><span>CONFIGURA</span></button>
     <button type="button" id="pauseBtn"><span>PAUSA</span></button>
     <button type="button" id="fsBtn"><span>SCHERMO INTERO</span></button>
-    <small>D diagnostica · T scrivi · W risveglia · R reset · J registrazione</small>
+    <small>D diagnostica · T scrivi · W risveglia · R reset · J configura · H mani</small>
   </nav>
 
   <!-- Campo di scrittura diretta per inviare comandi/domande da tastiera -->
