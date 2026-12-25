@@ -8,6 +8,7 @@ set -eu
 QUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "${1:-}" in --dry-run|--prova) echo "[dry-run] backup; git pull; install.sh con le scelte salvate in .env (build, pull, up -d, riparazioni)"; exit 0 ;; esac
 . "$QUI/environment.sh"
+chmod +x "$QUI"/*.sh "$QUI"/../standalone/*.sh 2>/dev/null || true   # se la copia ha perso i permessi di esecuzione
 "$QUI/backup.sh" || echo "  ! backup non riuscito: continuo comunque"
 if [ -d "$QUI/../../.git" ]; then git -C "$QUI/../.." pull --ff-only || echo "  ! git pull non riuscito: uso il codice che c'è"; fi
 leggi() { sed -n "s/^$1=//p" "$QUI/.env" 2>/dev/null | head -n1; }

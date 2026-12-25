@@ -168,6 +168,18 @@ function setStatus(label, mode = "") {
 }
 
 /**
+ * Dice a che punto è l'attesa del cervello: nel riquadro #thinking (con i secondi che scorrono) e nell'intestazione.
+ * @param {string} testo - Es. «IN ATTESA DI OLLAMA · gemma3:1b…»
+ */
+function mostraAttesa(testo) {
+  const l = $("thinkLabel");
+  if (l) l.textContent = testo;
+  const s = $("statusText");
+  if (s && document.body.dataset.mode === "think") s.textContent = testo;
+  debug("debugState", testo);
+}
+
+/**
  * Mostra nei sottotitoli (#you) e nella diagnostica (#debugText) ciò che l'utente ha detto.
  * @param {string} text - Trascrizione vocale o testo digitato
  */
@@ -778,6 +790,7 @@ function renderAgenda() {
 async function streamChatAndSpeak(userMessage) {
   busy = true;
   setStatus("ELABORO…", "think");
+  mostraAttesa("INVIO AL CERVELLO…");
   scene?.setMode?.("think");
   scene?.burstSynapses?.(28);
 
@@ -819,12 +832,21 @@ async function streamChatAndSpeak(userMessage) {
       return;
     }
 
-    if (ev.type === "brain") {
+    if (ev.type === "waiting") {
+      // Il server sta interrogando un cervello: lo si dice chiaramente (con i secondi che passano nel riquadro).
+      const nome = ev.provider === "GRATIS" ? "IL CERVELLO GRATUITO" : ev.provider === "OLLAMA" ? "OLLAMA" : ev.provider;
+      const dettaglio = ev.model && ev.model !== "auto" ? ` · ${ev.model}` : "";
+      mostraAttesa(ev.attempt > 1
+        ? `NON RISPONDE: RIPROVO CON UN'ALTRA AI (${ev.attempt}/${ev.of})…`
+        : `IN ATTESA DI ${nome}${dettaglio}…`);
+    } else if (ev.type === "brain") {
       showBrain(ev);
+      if (ev.provider && !/CALCOLATRICE|OROLOGIO/.test(ev.provider)) mostraAttesa(`${ev.provider} STA RISPONDENDO…`);
     } else if (ev.type === "agenda" && ev.today) {
       state.briefing.today = ev.today;
       renderAgenda();
     } else if (ev.type === "delta" && ev.text) {
+      if (!fullReply) mostraAttesa("RISPOSTA IN ARRIVO…");
       fullReply += ev.text;
 
       // Si filtra sempre la risposta grezza completa, non il singolo delta:

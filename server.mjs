@@ -666,7 +666,10 @@ async function think(message, history, emit, signal) {
     let brain = null;
     for (let round = 0; round < 4; round++) {
       const out = await free.streamChat(
-        { ...where, model, messages, tools: TOOLS },
+        {
+          ...where, model, messages, tools: TOOLS,
+          onWait: (w) => emit({ type: "waiting", provider: "GRATIS", model: w.model, attempt: w.attempt, of: w.of }),
+        },
         onText,
         (b, hops) => {
           brain = b;
@@ -715,6 +718,7 @@ async function think(message, history, emit, signal) {
     if (switched || !lastBrain) console.log(`[mente] cervello: ${brain.via}`);
     lastBrain = brain;
     for (let round = 0; round < 4; round++) {
+      emit({ type: "waiting", provider: "OLLAMA", model, attempt: 1, of: 1 });
       const out = await ollama.streamChat({ model, messages, tools: TOOLS }, onText, signal);
       if (!out.calls.length) break;
       messages = [
@@ -746,6 +750,7 @@ async function think(message, history, emit, signal) {
   const model = await pickModel();
   let input = [...past, { role: "user", content: message }];
   for (let round = 0; round < 4; round++) {
+    emit({ type: "waiting", provider: "OPENAI", model, attempt: 1, of: 1 });
     const items = await streamOnce({ model, instructions: instr, input, tools: TOOLS, parallel_tool_calls: true }, onText, signal);
     const calls = items.filter((x) => x.type === "function_call");
     if (!calls.length) break;

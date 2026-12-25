@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -154,4 +154,17 @@ test("stop.sh: spegne i servizi dell'installazione diretta (prova) e accetta --r
   const h = spawnSync("bash", [join(dir, "stop.sh"), "--help"], { encoding: "utf8" });
   for (const s of ["jarvis", "nginx", "freellmapi", "homeassistant", "voicestudio", "ollama"]) assert.match(h.stdout, new RegExp(s));
   assert.notEqual(spawnSync("bash", [join(dir, "stop.sh"), "--boh"], { encoding: "utf8" }).status, 0);
+});
+
+test("tutti gli script .sh di deploy/ sono eseguibili (e lo erano anche dopo ogni modifica)", () => {
+  const out = [];
+  const visita = (d) => {
+    for (const f of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, f.name);
+      if (f.isDirectory()) { if (f.name !== "stato") visita(p); }
+      else if (f.name.endsWith(".sh") && !(statSync(p).mode & 0o100)) out.push(p);
+    }
+  };
+  visita(fileURLToPath(new URL("../deploy/", import.meta.url)));
+  assert.deepEqual(out, [], "mancano i permessi di esecuzione: chmod +x");
 });

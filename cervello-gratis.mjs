@@ -75,6 +75,7 @@ const FIRST_WORD_MS = Number(process.env.JARVIS_FREE_TIMEOUT_MS) || 15000;
 export async function streamChat(opts, onText, onBrain, signal) {
   const tries = [opts.model, "auto:fast", "auto:fast"];
   for (let n = 0; ; n++) {
+    opts.onWait?.({ attempt: n + 1, of: tries.length, model: tries[n] }); // l'interfaccia mostra «in attesa di…»
     try {
       return await streamOnce({ ...opts, model: tries[n], session: n ? `jarvis-${Date.now()}` : "jarvis" }, onText, onBrain, signal);
     } catch (e) {

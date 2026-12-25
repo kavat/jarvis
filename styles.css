@@ -92,7 +92,7 @@ body.show-agenda #agenda li { opacity: 1; transform: none; }
 /* ---------- pensiero ---------- */
 #thinking { position: fixed; left: 50%; top: calc(50% + 25vh); transform: translate(-50%, 10px); text-align: center; opacity: 0; transition: opacity 0.5s, transform 0.6s var(--ease); pointer-events: none; }
 body[data-mode="think"] #thinking { opacity: 1; transform: translate(-50%, 0); }
-#thinkLabel { display: block; font-size: 10px; letter-spacing: 0.42em; color: #fff; animation: flick 1.2s steps(2) infinite; }
+#thinkLabel { display: block; font-size: 10px; letter-spacing: 0.3em; max-width: 86vw; line-height: 1.5; color: #fff; animation: flick 1.2s steps(2) infinite; }
 @keyframes flick { 50% { opacity: 0.55; } }
 .think-row { display: flex; align-items: center; gap: 12px; justify-content: center; margin-top: 10px; }
 .think-row b { font-family: var(--mono); font-weight: 400; font-size: 20px; letter-spacing: 0.08em; min-width: 7ch; text-align: right; }

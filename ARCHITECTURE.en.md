@@ -318,6 +318,7 @@ The in-memory cache uses `theme|text` as key.
 1. Sets `busy` and `mouth.open` to `true`, shows "ELABORO…".
 2. Sends `{ message, history }` (last 12 messages) to `/api/chat/stream`.
 3. Reads the SSE lines one by one:
+   - `waiting` → «IN ATTESA DI…» (waiting for…) in the thinking box, with the seconds ticking (and «NON RISPONDE: RIPROVO CON UN'ALTRA AI (2/3)» if the free brain is slow);
    - `brain` → updates the "CERVELLO" (brain) box at the top;
    - `agenda` → redraws the appointment list;
    - `delta` → accumulates text, removes any `<think>…</think>` blocks, and when it finds a finished sentence (`. ! ? …`) sends it to `Mouth.say`. For long texts without punctuation it cuts at about 320 characters, **always between two words**.
@@ -440,6 +441,7 @@ The file is a single block, divided into nine numbered sections:
 
 | Type | Content | Does the page use it? |
 |---|---|---|
+| `waiting` | I am querying a brain (provider, model, attempt n of m) | yes |
 | `brain` | which AI answered (name, model, whether it changed) | yes |
 | `agenda` | updated appointments for today | yes |
 | `delta` | a small piece of text to read | yes |
@@ -724,7 +726,7 @@ Also **interruption by voice** («stop», «basta») and the **return to standby
 
 1. **Definition** in `TOOLS` (`server.mjs`): name, description saying *when* to use it, parameters with `required` and `additionalProperties: false`.
 2. **Execution** in `runTool`: read the arguments safely, **validate every field** (type, length, ranges), run, return a short sentence. To update the page use `emit({ type: "name", … })`.
-3. **Interface** in `handleSseLine` inside `streamChatAndSpeak` (`app.js`): add the branch for the new `type`. Today it only handles `brain`, `agenda`, `delta`.
+3. **Interface** in `handleSseLine` inside `streamChatAndSpeak` (`app.js`): add the branch for the new `type`. Today it only handles `waiting`, `brain`, `agenda`, `delta`.
 4. One line in `instructions()` (TOOLS section) on when to use it, without making Jarvis name the tool.
 5. Test on **FreeLLMAPI, Ollama and OpenAI**.
 

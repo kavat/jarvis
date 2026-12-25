@@ -316,6 +316,7 @@ La cache in memoria usa come chiave `tema|testo`.
 1. Mette `busy` e `mouth.open` a `true`, mostra "ELABORO…".
 2. Invia `{ message, history }` (ultimi 12 messaggi) a `/api/chat/stream`.
 3. Legge le righe SSE una per una:
+   - `waiting` → «IN ATTESA DI…» nel riquadro del pensiero, con i secondi che scorrono (e «NON RISPONDE: RIPROVO CON UN'ALTRA AI (2/3)» se il cervello gratuito è lento);
    - `brain` → aggiorna il riquadro "CERVELLO" in alto;
    - `agenda` → ridisegna la lista impegni;
    - `delta` → accumula testo, toglie gli eventuali blocchi `<think>…</think>`, e quando trova una frase finita (`. ! ? …`) la manda a `Mouth.say`. Per testi lunghi senza punteggiatura taglia a circa 320 caratteri, **sempre tra due parole**.
@@ -438,6 +439,7 @@ Il file è un unico blocco, diviso in nove sezioni numerate:
 
 | Tipo | Contenuto | La pagina lo usa? |
 |---|---|---|
+| `waiting` | sto interrogando un cervello (provider, modello, tentativo n di m) | sì |
 | `brain` | quale AI ha risposto (nome, modello, se è cambiata) | sì |
 | `agenda` | impegni di oggi aggiornati | sì |
 | `delta` | un pezzetto di testo da leggere | sì |
@@ -722,7 +724,7 @@ Anche **l'interruzione a voce** («stop», «basta») e il **ritorno in standby 
 
 1. **Definizione** in `TOOLS` (`server.mjs`): nome, descrizione che dice *quando* usarlo, parametri con `required` e `additionalProperties: false`.
 2. **Esecuzione** in `runTool`: leggi gli argomenti in modo sicuro, **valida ogni campo** (tipo, lunghezza, intervalli), esegui, restituisci una frase breve. Per aggiornare la pagina usa `emit({ type: "nome", … })`.
-3. **Interfaccia** in `handleSseLine` dentro `streamChatAndSpeak` (`app.js`): aggiungi il ramo per il nuovo `type`. Oggi gestisce solo `brain`, `agenda`, `delta`.
+3. **Interfaccia** in `handleSseLine` dentro `streamChatAndSpeak` (`app.js`): aggiungi il ramo per il nuovo `type`. Oggi gestisce solo `waiting`, `brain`, `agenda`, `delta`.
 4. Una riga in `instructions()` (sezione STRUMENTI) su quando usarlo, senza far nominare lo strumento a Jarvis.
 5. Prova su **FreeLLMAPI, Ollama e OpenAI**.
 
