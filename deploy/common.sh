@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ============================================================================
-# deploy/comune.sh — funzioni condivise dagli script di installazione di Jarvis
+# deploy/common.sh — funzioni condivise dagli script di installazione di Jarvis
 # ============================================================================
-# Non si lancia da solo: lo caricano installa.sh, aggiorna.sh, backup.sh ecc.
+# Non si lancia da solo: lo caricano install.sh, update.sh, backup.sh ecc.
 # Regole: bash semplice (niente array associativi), nessuna distribuzione "preferita":
 # Debian, Ubuntu, CentOS Stream, Rocky, AlmaLinux, RHEL e Fedora passano dallo stesso codice.
-# Con PROVA=1 (opzione --prova) NIENTE viene eseguito né scritto: si stampa solo cosa succederebbe.
+# Con PROVA=1 (opzione --dry-run) NIENTE viene eseguito né scritto: si stampa solo cosa succederebbe.
 # ============================================================================
 
 PROVA="${PROVA:-0}"
@@ -150,4 +150,25 @@ ip_principale() {
   [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
   [ -n "$ip" ] || ip="127.0.0.1"
   printf '%s' "$ip"
+}
+
+# Sceglie il programma per i contenitori (Docker o Podman) e lo mette in RUNTIME; ritorna 1 se non c'è e non si installa.
+# Si usa quello che c'è già (anche il Docker ufficiale «docker-ce»). Se manca tutto: Debian/Ubuntu → docker.io, ma se c'è
+# containerd.io (Docker ufficiale) senza il comando docker si usa Podman, che non va in conflitto. Red Hat → Podman.
+scegli_contenitori() {
+  RUNTIME="${RUNTIME:-}"
+  if [ -z "$RUNTIME" ]; then
+    if command -v docker >/dev/null 2>&1; then RUNTIME=docker; ok "Docker già presente: lo uso"
+    elif command -v podman >/dev/null 2>&1; then RUNTIME=podman; ok "Podman già presente: lo uso"
+    elif [ "$FAMIGLIA" = debian ] && [ "$PROVA" != 1 ] && dpkg -s containerd.io >/dev/null 2>&1; then
+      avviso "C'è containerd.io (Docker ufficiale) ma non il comando docker: uso Podman per non creare conflitti."
+      pacchetti podman && RUNTIME=podman || avviso "Podman non installato."
+    elif [ "$FAMIGLIA" = debian ]; then pacchetti docker.io && RUNTIME=docker || avviso "Docker non installato."
+    else pacchetti podman && RUNTIME=podman || avviso "Podman non installato."; fi
+    if [ "$PROVA" = 1 ] && [ -z "$RUNTIME" ]; then RUNTIME=docker; fi
+  fi
+  [ -n "$RUNTIME" ] || return 1
+  VOLZ=""; [ "$RUNTIME" != podman ] || VOLZ=":Z"   # Podman su Red Hat: etichetta SELinux del volume
+  [ "$RUNTIME" != docker ] || prova_facoltativo systemctl enable --now docker.service
+  return 0
 }

@@ -266,3 +266,5 @@ body[data-theme="sauron"] .choice input:checked + span {
 #micState[data-stato="spento"] i, #micState[data-stato="chiamata"] i { background: #ff6b6b; }
 #micState.sentito i { box-shadow: 0 0 14px 3px #fff; }
 @keyframes micPulsa { 50% { opacity: 0.35; } }
+
+#serviziBox[hidden], #serviziBox a[hidden] { display: none; }

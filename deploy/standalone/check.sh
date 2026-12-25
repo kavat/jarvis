@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# deploy/controlla.sh — «sta funzionando tutto?»  (non modifica niente)
+# deploy/standalone/check.sh — «sta funzionando tutto?»  (non modifica niente)
 # ============================================================================
 CARTELLA="${CARTELLA:-/opt/jarvis}"
 CONFIG_DIR="${CONFIG_DIR:-/etc/jarvis}"
@@ -25,7 +25,7 @@ if command -v nginx >/dev/null 2>&1 && [ -f /etc/nginx/conf.d/jarvis.conf ]; the
     *)   male "HTTPS non risponde (codice $CODICE)" ;;
   esac
 else
-  nota "nginx non configurato (modalità --senza-proxy?)"
+  nota "nginx non configurato (modalità --no-proxy?)"
 fi
 
 if [ -f /etc/systemd/system/freellmapi.service ]; then
@@ -33,7 +33,18 @@ if [ -f /etc/systemd/system/freellmapi.service ]; then
     curl -fsS -o /dev/null http://127.0.0.1:3001/api/ping 2>/dev/null && bene "FreeLLMAPI attivo e risponde (cervello gratuito)" || male "FreeLLMAPI avviato ma non risponde  →  sudo journalctl -u freellmapi -n 50"
   else male "FreeLLMAPI NON attivo  →  sudo journalctl -u freellmapi -n 50"; fi
 else
-  nota "FreeLLMAPI non installato (cervello gratuito assente: usa Ollama o OpenAI, o rilancia installa.sh --freellmapi)"
+  nota "FreeLLMAPI non installato (cervello gratuito assente: usa Ollama o OpenAI, o rilancia install.sh --freellmapi)"
+fi
+if [ -f /etc/systemd/system/homeassistant.service ]; then
+  if systemctl is-active --quiet homeassistant.service 2>/dev/null; then
+    curl -fsS -o /dev/null http://127.0.0.1:8123/api/onboarding 2>/dev/null || curl -sS -o /dev/null -w '' http://127.0.0.1:8123/ 2>/dev/null && bene "Home Assistant attivo e risponde" || male "Home Assistant avviato ma non risponde (il primo avvio dura qualche minuto)  →  sudo journalctl -u homeassistant -n 50"
+    STATO_ALEXA="$(curl -fsS "http://127.0.0.1:$PORTA/api/alexa/stato" 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);console.log(j.collegato?`collegato, altoparlanti Alexa: ${(j.altoparlanti||[]).length}`:"NO: "+(j.motivo||""))}catch{console.log("illeggibile")}})' 2>/dev/null)"
+    case "$STATO_ALEXA" in
+      collegato*) bene "Jarvis ↔ Home Assistant: $STATO_ALEXA"
+        case "$STATO_ALEXA" in *"altoparlanti Alexa: 0"*) nota "Home Assistant non vede ancora nessun Echo: manca il login Amazon (Alexa Media Player), vedi ARCHITECTURE.md §16.3";; esac ;;
+      *) male "Jarvis ↔ Home Assistant: $STATO_ALEXA" ;;
+    esac
+  else male "Home Assistant NON attivo  →  sudo journalctl -u homeassistant -n 50"; fi
 fi
 if [ -f /etc/systemd/system/freellmapi.service ]; then
   FLDB="$CARTELLA/.config/FreeLLMAPI/freeapi.db"

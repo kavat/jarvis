@@ -1,5 +1,7 @@
 # Come funziona J.A.R.V.I.S.
 
+> 🇬🇧 English: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) — i due file dicono sempre la stessa cosa: se ne cambi uno, cambia anche l'altro.
+
 > Guida all'architettura, scritta per chi **non ha mai programmato**.
 > Ricavata leggendo il codice reale il **1 dicembre 2026**. Se codice e documento divergono, il codice ha ragione: correggi il documento.
 > Per installare e usare Jarvis vedi `README.md` e `AGENTS.md`. Qui spieghiamo **come è fatto dentro**.
@@ -23,7 +25,7 @@
 13. [Limiti e punti fragili noti](#13-limiti-e-punti-fragili-noti)
 14. [Ricette: come aggiungere qualcosa](#14-ricette-come-aggiungere-qualcosa)
 15. [Se qualcosa non va: dove guardare](#15-se-qualcosa-non-va-dove-guardare)
-16. [Se sposti Jarvis su un server Linux](#16-se-sposti-jarvis-su-un-server-linux)
+16. [Se sposti Jarvis su un server Linux](#16-se-sposti-jarvis-su-un-server-linux) — 16.1 cosa si installa · 16.2 installare · 16.3 primi accessi · 16.4 uso quotidiano · 16.5 problemi · 16.6 alternativa senza Docker
 
 ---
 
@@ -112,7 +114,9 @@ Se scegli **Ollama** come cervello e non usi voci a pagamento, le domande restan
 | `lib/contatti.mjs` | Legge i file vCard (.vcf), normalizza i numeri, cerca il contatto anche con pronuncia approssimata | Node |
 | `lib/telefono.mjs` | Backend di chiamata (Mac / Linux oFono / simulato / nessuno), stato della chiamata, lettura Contatti del Mac | Node |
 | `diagnosi-telefono.mjs` | `npm run telefono:diagnosi`: controlla se il telefono è pronto | Node |
-| `deploy/installa.sh` · `aggiorna.sh` · `controlla.sh` · `backup.sh` · `disinstalla.sh` · `comune.sh` | Installazione su server Linux (Debian/Ubuntu/CentOS…), aggiornamento, controllo, backup (vedi §16) | Bash |
+| `deploy/compose/` (`docker-compose.yml`, `Dockerfile`, `nginx.conf`, `install.sh`, `check.sh`, `update.sh`, `backup.sh`) | **Installazione consigliata sul server**: un contenitore per nginx, Jarvis, FreeLLMAPI, Home Assistant, VoiceStudio, Ollama (vedi §16) | Docker Compose / Bash |
+| `deploy/standalone/install.sh` · `update.sh` · `check.sh` · `backup.sh` · `uninstall.sh` · `stop.sh` (+ `deploy/common.sh` condiviso) | Installazione *diretta* (senza Docker) su server Linux, aggiornamento, controllo, backup, spegnimento (vedi §16.6) | Bash |
+| `lib/servizi.mjs` | Link diretti (FreeLLMAPI, Home Assistant, VoiceStudio) mostrati nella pagina di configurazione | JS |
 | `lib/think.mjs` | Filtri sulla risposta dell'AI: toglie i `<think>…</think>` e l'etichetta «Jarvis:» iniziale | Node |
 | `lib/dataora.mjs` | Risponde subito a «che giorno è / quanti ne abbiamo / che ore sono» senza AI | Node |
 | `setup.mjs` | Installazione: dipendenze e ambiente Python (`npm run setup`) | Node |
@@ -129,11 +133,13 @@ Se scegli **Ollama** come cervello e non usi voci a pagamento, le domande restan
 | `youtube.js` | Lettore YouTube in **una sola** finestra olografica (IFrame Player API), passa al risultato successivo se un video non è incorporabile | Browser |
 | `telefono.js` | Finestra della chiamata, cronometro, TERMINA; durante la chiamata Jarvis non esegue comandi | Browser |
 | `comanditelefono.js` | Capisce «chiama *contatto*» e le risposte sì/no/scelta | Browser |
+| `comandialexa.js` | Capisce «dì ad Alexa …» e sceglie quale frase girare ad Alexa (solo quelle dell'elenco, salvo modalità libera) | Browser |
+| `lib/alexa.mjs` | Controlla e ripulisce `data/alexa.json` (l'elenco delle frasi per Alexa) | Node |
 | `comandimedia.js` | Comandi vocali per i video: «riproduci…», pausa, riprendi, volume, prossimo, chiudi | Browser |
 | `phrases.js` | Risposte rapide "di carattere" (oggi **non collegate**, vedi §12) | Browser |
 | `package.json` | Nome, versione, comandi (`npm start`, `npm run setup`, `npm test`) | Node |
 | `requirements.txt`, `requirements-whisper.txt` | Librerie Python (voce / Whisper) | Python |
-| `README.md`, `AGENTS.md` | Istruzioni per l'utente e per gli assistenti AI | — |
+| `README.md`, `AGENTS.md` (+ `.en.md`) | Istruzioni per l'utente e per gli assistenti AI | — |
 | `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules` | Rimandi ad `AGENTS.md` per altri strumenti | — |
 
 ### Cartelle
@@ -374,6 +380,23 @@ Backend (`lib/telefono.mjs`), scelti da `JARVIS_PHONE` o `PHONE_BACKEND` in `dat
 
 Rubrica: `data/contatti.vcf` oppure `data/contatti/*.vcf` (esporta da iPhone/Contatti o Google Contatti), più i Contatti del Mac (letti a gruppi ogni 10 minuti). Il prefisso di default è `+39` (`settings.phoneCountry`). Controllo: `npm run telefono:diagnosi`.
 
+### 6.14 Alexa («Jarvis, dì ad Alexa …») — tramite Home Assistant
+
+Jarvis non parla direttamente con Amazon (non esiste un'interfaccia ufficiale per farlo da casa). Passa da **Home Assistant**, che gira sullo stesso server (installato da `deploy/compose/install.sh`, vedi §16) e usa l'integrazione **Alexa Media Player**: ogni Echo diventa un altoparlante `media_player.*` a cui si può mandare una frase di testo, **come se l'avessi detta ad Alexa**. Nessuna voce ad alta voce, tutto dietro le quinte.
+
+Percorso: voce → `comandialexa.js` (riconosce «dì ad Alexa …») → `POST /api/alexa/esegui` (il server **controlla che la frase sia nell'elenco**) → `lib/homeassistant.mjs` → Home Assistant `media_player.play_media` (`media_content_type: custom`, `media_content_id: <frase senza la parola «Alexa»>`) → Alexa.
+
+1. L'elenco delle frasi sta in `data/alexa.json` (esempio: `data/alexa.esempio.json`; l'installazione lo copia se manca). Ogni voce: `quando` (come lo dici a Jarvis), `alexa` (la frase per Alexa), `risposta` (facoltativa). Si rilegge da solo ogni 10 s.
+2. Chiavi facoltative nel file: `"echo": "media_player.salotto"` (quale Echo usare se Home Assistant ne vede più di uno; con un solo Echo si sceglie da solo), `"metodo": "voce"` (vecchio metodo: Jarvis dice «Alexa, …» ad alta voce, senza Home Assistant), `"libero": true` (gira qualsiasi frase: pericoloso, chiedi conferma all'utente).
+3. Dici: «Jarvis, dì ad Alexa luci salotto» (o «chiedi ad Alexa…», «manda ad Alexa…»), oppure la frase identica a una voce dell'elenco senza nominare Alexa. Jarvis risponde, manda il comando e per ~6 s non ascolta (la risposta di Alexa non è un comando).
+4. Se Home Assistant non è collegato o non vede l'Echo, Jarvis lo dice (nessun ripiego silenzioso). `GET /api/alexa/stato` mostra collegamento e altoparlanti; `check.sh` lo verifica.
+
+Segreti (mai al browser): `data/secrets.json` → `HA_URL`, `HA_CLIENT_ID`, `HA_REFRESH_TOKEN` (scritti da `deploy/ha-link.mjs`), oppure `HA_TOKEN` (token di lunga durata, da creare a mano) e `HA_ALEXA_ENTITY` (facoltativo).
+
+Regole: solo frasi dell'elenco; se parli direttamente ad Alexa («Alexa, accendi la luce») Jarvis sta zitto (si eseguirebbe due volte).
+
+**Non verificato su un Echo reale.** Il formato `play_media … custom` è quello documentato da Alexa Media Player; l'avvio automatico di Home Assistant (`/api/onboarding/*`) è stato scritto da documentazione, non provato su un'installazione vera: se un passo fallisce lo script lo segnala e si finisce dal browser.
+
 ## 7. Il backend (il server Node)
 
 ### 7.1 Il filo conduttore di `server.mjs`
@@ -580,6 +603,9 @@ Le variabili d'ambiente hanno la precedenza sui valori in `secrets.json`. Si usa
 | `JARVIS_PHONE` / `PHONE_BACKEND` | Backend telefono: `auto` (Mac→mac, Linux→ofono), `mac`, `ofono`, `simulato`, `nessuno` (variabile d'ambiente o `data/secrets.json`) | `auto` |
 | `JARVIS_PHONE_CONFERMA` | `1`: su Mac preme Invio dopo `tel:` | spento |
 | `JARVIS_VOICE=voicestudio` | Usa VoiceStudio | spento |
+| `HA_DASHBOARD`, `VOICESTUDIO_DASHBOARD` (e `FREELLM_DASHBOARD`) | Indirizzi dei pannelli: compaiono come link nella pagina di configurazione di Jarvis (vuoto = nessun link). Li scrive l'installazione | vuoto |
+| `FREELLM_URL`, `FREELLM_DASHBOARD`, `OLLAMA_BASE_URL`, `JARVIS_OLLAMA_MODEL` | Indirizzi e modello dei servizi quando girano in altri contenitori (li imposta `docker-compose.yml`) | `127.0.0.1` |
+| `HA_URL`, `HA_CLIENT_ID`, `HA_REFRESH_TOKEN` (o `HA_TOKEN`), `HA_ALEXA_ENTITY` | Home Assistant per Alexa (in `data/secrets.json`; li scrive `deploy/ha-link.mjs`) | — |
 | `VOICESTUDIO_URL`, `VOICESTUDIO_MODEL`, `VOICESTUDIO_VOICE` | VoiceStudio | `localhost:3900`, `omnivoice`, `default` |
 | `JARVIS_VOICE_PORT` | Porta del servizio Python | `8765` |
 | `SAURON_TTS_VOICE`, `SAURON_TTS_RATE`, `SAURON_TTS_PITCH` | Voce del tema Sauron | `it-IT-DiegoNeural`, `-14%`, `-18Hz` |
@@ -614,7 +640,7 @@ Chi modifica il codice deve rispettarle. Ognuna ha un perché.
 10. **Dati esterni mai come HTML.** Titoli del calendario, nomi dei modelli, testo dell'AI: si inseriscono con `textContent` o `createElement`, **mai** con `innerHTML`.
 11. **Memoria leggibile a mano.** Non cambiare i titoli `## …` di `JARVIS-MEMORIA.md` senza una migrazione.
 12. **`data/` non si committa e non si legge** se non serve.
-13. **Italiano ovunque**: commenti, nomi, messaggi, log (`[mente]`, `[voce]`, `[rete]`).
+13. **Italiano ovunque nel codice**: commenti, nomi, messaggi, log (`[mente]`, `[voce]`, `[rete]`). La documentazione invece è **doppia** (italiano + inglese): vedi la regola in `AGENTS.md`.
 
 ---
 
@@ -681,6 +707,8 @@ Anche **l'interruzione a voce** («stop», «basta») e il **ritorno in standby 
 
 - **Telefonate non provate su hardware reale.** I backend `mac` e `ofono` sono scritti sulla documentazione e testati solo con comandi finti. Rischi: su Mac Telefono/FaceTime può chiedere un clic dopo `tel:`, la chiusura richiede il permesso Accessibilità e non si sa quando l'altro riaggancia; su Linux l'audio Bluetooth (HFP) verso casse e microfono del server può richiedere configurazione di PipeWire. Le chiamate in arrivo non sono gestite.
 
+- **Alexa tramite Home Assistant, mai provata con un Echo vero.** Il comando `play_media … custom` e l'avvio automatico di Home Assistant sono scritti dalla documentazione. Il login ad Amazon è manuale e può richiedere di essere rifatto (codice a due passaggi, scadenza della sessione). Alexa Media Player è un progetto non ufficiale e può rompersi quando Amazon cambia qualcosa. Jarvis non riceve la risposta di Alexa, solo l'esito dell'invio del comando.
+
 ## 14. Ricette: come aggiungere qualcosa
 
 ### A. Un nuovo comando vocale locale (senza AI)
@@ -743,51 +771,177 @@ Per prima cosa: tasto **`D`** nella pagina (diagnostica) e il terminale dove gir
 
 ## 16. Se sposti Jarvis su un server Linux
 
-Tutto l'occorrente sta nella cartella `deploy/`. Funziona su **Debian (anche 12 «bookworm»), Ubuntu, CentOS Stream, Rocky, AlmaLinux, RHEL e Fedora** con lo stesso comando: lo script riconosce il sistema (`/etc/os-release`) e usa `apt` oppure `dnf`.
+Questa sezione è la guida unica per il server. Si legge in ordine: **16.1** capire cosa si installa, **16.2** installare, **16.3** i primi accessi (una volta sola), **16.4** la vita di tutti i giorni, **16.5** i problemi. La **16.6** descrive l'installazione «diretta» senza Docker, un'alternativa.
 
-### 16.1 Installare
+### 16.1 Cosa si installa e come ci si collega
+
+Un solo comando installa **tutto**, senza nessuna password nostra, in contenitori Docker separati (uno per servizio):
+
+| Contenitore | A cosa serve | Come si apre dal tuo computer |
+|---|---|---|
+| `nginx` | porta d'ingresso HTTPS di tutto | (è lui che risponde alle porte qui sotto) |
+| `jarvis` | Jarvis (server Node + voce Python) | `https://NOME.local` |
+| `freellmapi` | cervello gratuito (router di AI gratuite) | `https://NOME.local:3443` |
+| `homeassistant` | collega Jarvis ad Alexa e agli Echo | `https://NOME.local:8443` |
+| `voicestudio` | voce premium | `https://NOME.local:3943` |
+| `ollama` | cervello locale di riserva (`gemma3:1b`) | solo interno, non si apre |
+
+`NOME` è il risultato del comando `hostname` sul server. Se `NOME.local` non funziona sul tuo computer, usa l'IP del server (`https://192.168.x.y`): tutto funziona, ma i video di YouTube non si incorporano su un indirizzo IP (vedi §16.5).
+
+Perché HTTPS: il browser concede il microfono solo su `localhost` o su HTTPS. Il certificato è autofirmato (lo crea lo script): la prima volta ogni porta mostra un avviso, **Avanzate → Procedi**. Sulla porta **443 non c'è nessuna password**: va bene su una rete di casa di cui ti fidi; **non aprire mai queste porte verso internet** (Jarvis non ha un'autenticazione propria, vedi §13). Le uniche richieste di accesso che incontri sono quelle dei programmi stessi (account FreeLLMAPI, chiave VoiceStudio, login Amazon): non le mettiamo noi e non si possono togliere.
+
+### 16.2 Installare
+
+Sul server serve solo la cartella del progetto (copiala o fai `git clone`). Lo script installa Docker se manca. Funziona su Debian (anche 12 «bookworm»), Ubuntu, CentOS Stream, Rocky, AlmaLinux, RHEL e Fedora.
+
+```
+cd jarvis
+sudo ./deploy/compose/install.sh --dry-run     # (facoltativo) mostra cosa farebbe, senza fare niente
+sudo ./deploy/compose/install.sh             # installa tutto
+```
+
+**Se prima avevi l'installazione diretta (§16.6)**: le sue porte (443, 3443, 8443, 3943, 4173) bloccano i contenitori. Spegnila con `sudo ./deploy/standalone/stop.sh` (ferma e disattiva all'avvio jarvis, nginx, freellmapi, homeassistant, voicestudio, ollama e gli eventuali contenitori singoli; **non cancella i dati**; `--dry-run` per provare, `--restore` per tornare indietro). L'installatore Compose si ferma con un messaggio chiaro se trova le porte ancora occupate.
+
+**Nome `NOME.local` (avahi)**: l'installatore installa e attiva `avahi-daemon` **sul server** (non in un contenitore: i contenitori in rete «bridge» non possono annunciarsi via mDNS), mette `NOME.local` nel certificato e apre nel firewall la porta mDNS (UDP 5353). Non c'è nulla da rifare a mano.
+
+**Link nella configurazione**: la pagina di configurazione di Jarvis mostra i link ai pannelli di FreeLLMAPI, Home Assistant e VoiceStudio (solo quelli installati).
+
+A fine installazione lo script stampa gli indirizzi e cosa resta da fare a mano (§16.3). Si può rilanciare quando vuoi: non rifà ciò che esiste e **non tocca chiavi, account e dati**.
+
+Opzioni (tutte facoltative; di serie c'è tutto): `--no-freellmapi`, `--no-homeassistant`, `--no-voicestudio`, `--no-ollama`, `--model NOME` (modello di Ollama, di serie `gemma3:1b`), `--no-backup`, `--dry-run`.
+
+Cosa fa, in ordine: **1.** riconosce il sistema e installa Docker (script ufficiale get.docker.com) e il «compose» se mancano; **2.** crea le cartelle dei dati; **3.** crea il certificato (valido per nome, `nome.local` e IP; lo rifà da solo se cambia l'IP); **4.** scrive `.env` e le chiavi (cifratura di FreeLLMAPI, accesso di VoiceStudio), prepara Home Assistant con l'integrazione Alexa Media Player; **5.** costruisce Jarvis, scarica le altre immagini, avvia tutto e scarica il modello di Ollama; **6.** collega Home Assistant a Jarvis (utente, accesso dalla rete di casa senza password); **7.** attiva il backup notturno e apre le porte nel firewall.
+
+La prima installazione scarica parecchio (circa 2,4 GB di modelli per VoiceStudio, più le immagini): serve pazienza e spazio su disco.
+
+**Dove stanno i file** (nella cartella `deploy/compose/`):
+
+| File | Cosa fa |
+|---|---|
+| `docker-compose.yml` | i servizi, i profili, la rete interna `172.28.0.0/24` (nginx ha l'indirizzo fisso `172.28.0.2`) |
+| `Dockerfile` | immagine di Jarvis: Node 22 + Python (edge-tts) + espeak-ng, utente non-root |
+| `nginx.conf` | porte 443/3443/8443/3943 → servizi, WebSocket, nessuna password; i nomi si risolvono a ogni richiesta, quindi nginx parte anche se un servizio facoltativo manca |
+| `install.sh` · `check.sh` · `update.sh` · `backup.sh` · `environment.sh` | installazione, verifica, aggiornamento, backup, utilità comune |
+| `.env` | indirizzo, fuso orario, servizi attivi (`COMPOSE_PROFILES`), chiave di VoiceStudio, modello di Ollama (scritto dallo script) |
+| `stato/` | **tutti i dati**: `jarvis/` (la cartella `data/` di Jarvis), `freellmapi/`, `homeassistant/`, `voicestudio/`, `ollama/`, `tls/` |
+
+Per **spostare tutto su un altro server**: `docker compose down`, copia la cartella del progetto **con `stato/` e `.env`**, lancia `install.sh`.
+
+Come si parlano i contenitori: Jarvis usa `http://freellmapi:3001/v1`, `http://homeassistant:8123`, `http://voicestudio:3900`, `http://ollama:11434` (variabili `FREELLM_URL`, `VOICESTUDIO_URL`, `OLLAMA_BASE_URL`, `JARVIS_OLLAMA_MODEL`; `HA_URL` sta in `data/secrets.json`). La cartella dati di FreeLLMAPI è montata anche dentro Jarvis (`/xdg/FreeLLMAPI`): così Jarvis trova da solo la chiave unica. Home Assistant si fida solo di nginx come proxy (`trusted_proxies: 172.28.0.2`).
+
+### 16.3 Primi accessi (una volta sola)
+
+Tre servizi vogliono un'azione tua la prima volta. Ollama e nginx no: sono già pronti. I comandi `docker compose …` si lanciano dalla cartella `deploy/compose`.
+
+**A) FreeLLMAPI — cervello gratuito**
+
+1. Apri `https://NOME.local:3443` (avviso del certificato: Avanzate → Procedi).
+2. Ricava il codice di primo uso: `docker compose logs freellmapi 2>&1 | grep -i "setup code"` → risposta tipo `First-run setup code: EPS5GZHYTH`; il codice è la parola in fondo. Se non compare, `docker compose restart freellmapi` e ripeti dopo qualche secondo (ne crea uno nuovo a ogni avvio finché non esiste un account).
+3. Inserisci il codice, poi un nome utente (o email) e una password a tua scelta: servono solo per rientrare nel pannello, Jarvis non le usa e non le chiede.
+4. Scheda **Keys**: incolla almeno una chiave gratuita (Google AI Studio, Groq, Cerebras…). Le chiavi si creano sui siti dei fornitori; quelle dell'app sul Mac non si possono copiare.
+5. In Jarvis → CONFIGURA → cervello gratis: vedi quante AI sono pronte.
+
+**B) Alexa — tramite Home Assistant** (il login ad Amazon lo puoi fare solo tu: codice a due passaggi / captcha)
+
+1. Apri `https://NOME.local:8443` (dalla rete di casa entra senza password).
+2. **Impostazioni → Dispositivi e servizi → Aggiungi integrazione → «Alexa Media Player»**.
+3. Accedi con l'account Amazon (amazon.it), conferma il codice. Se chiede l'indirizzo di Home Assistant: `https://NOME.local:8443`.
+4. Compaiono i tuoi Echo. Scrivi le frasi in `stato/jarvis/alexa.json` (l'esempio è già lì; con più Echo aggiungi `"echo": "media_player.…"`). Come funziona e come si usa: §6.14.
+5. Verifica: `sudo ./deploy/compose/check.sh` deve dire «Jarvis ↔ Home Assistant collegati».
+
+**C) VoiceStudio — voce premium**
+
+1. Il primo avvio scarica ~2,4 GB di modelli: `docker compose logs -f voicestudio` (pronto quando `check.sh` dice «VoiceStudio pronto»).
+2. La chiave di accesso è stata generata dallo script: la vedi a fine installazione e nel file `.env` (`OMNIVOICE_API_KEY`). Serve se apri l'interfaccia `https://NOME.local:3943`.
+3. In Jarvis: CONFIGURA → voce → **VoiceStudio**. Finché non lo scegli, Jarvis usa le voci di prima.
+
+### 16.4 Uso quotidiano
+
+Tutti i comandi si lanciano dalla cartella `deploy/compose`.
+
+| Cosa vuoi | Comando |
+|---|---|
+| Sta andando tutto? | `sudo ./check.sh` |
+| Aggiornare (backup → ricostruzione → riavvio) | `sudo ./update.sh` (se la cartella è un clone git fa prima `git pull`; altrimenti copia prima la nuova versione sopra la cartella, **senza cancellare `stato/` e `.env`**) |
+| Backup a mano | `sudo ./backup.sh` → `/var/backups/jarvis-stack` (14 copie, solo root; ogni notte alle 03:30 da solo; contiene chiavi e login: custodiscilo) |
+| Vedere i messaggi di un servizio | `docker compose logs -f jarvis` (o `freellmapi`, `homeassistant`, `voicestudio`, `ollama`, `nginx`) |
+| Riavviare un servizio | `docker compose restart jarvis` |
+| Fermare / riaccendere tutto | `docker compose down` / `docker compose up -d` |
+| Cambiare modello di Ollama | `docker compose exec ollama ollama pull NOME` e, in Jarvis, scegli il modello (o rilancia `install.sh --model NOME`) |
+| Togliere un servizio | rilancia `install.sh` con `--no-…`, poi `docker compose down` e `up -d` |
+
+Tutti i contenitori ripartono da soli dopo un riavvio del server o un errore (`restart: unless-stopped`).
+
+### 16.5 Se qualcosa non va
+
+Per prima cosa: `sudo ./check.sh` (nella cartella `deploy/compose`): dice quale servizio non va e quale comando guardare.
+
+| Sintomo | Causa e rimedio |
+|---|---|
+| `https://IP:4173` → ERR_SSL_PROTOCOL_ERROR | La 4173 non esiste da fuori e parla solo HTTP. Usa `https://NOME.local` (porta 443, senza numero). |
+| Il browser dice che il sito non è sicuro | È il certificato autofirmato: Avanzate → Procedi. |
+| Il microfono non si attiva | Serve HTTPS (o `localhost`): apri `https://NOME.local`, non `http://`. |
+| `NOME.local` non si apre | Il tuo computer non risolve i nomi `.local`: usa l'IP, oppure installa/attiva mDNS (Avahi sul server c'è già). I video YouTube vogliono un nome, non un IP. |
+| YouTube: «video non disponibile» | Pagina aperta da un indirizzo IP: aprila da `https://NOME.local`. |
+| «Failed to fetch» creando l'account FreeLLMAPI | nginx deve passare `Host` con la porta (`$http_host`): la versione attuale lo fa; se hai file vecchi, aggiorna e `docker compose up -d`. |
+| «FreeLLMAPI è acceso ma non ha ancora nessuna AI pronta» | Nel pannello non ci sono chiavi: aggiungile in **Keys**. Nel frattempo Jarvis usa Ollama. |
+| Jarvis non trova da solo la chiave di FreeLLMAPI | Copia la «Unified API key» dal pannello e incollala nella pagina di Jarvis (CONFIGURA → cervello gratis). |
+| Ho perso la password del pannello FreeLLMAPI | Non serve a Jarvis. Per ricrearla: `docker compose stop freellmapi`, sposta `stato/freellmapi/freeapi.db` (perdi le chiavi inserite), `docker compose start freellmapi`, ripeti §16.3-A. |
+| Jarvis dice «Alexa non è raggiungibile» | `check.sh` mostra il motivo: Home Assistant spento, login Amazon da rifare o più Echo senza `"echo"` in `alexa.json`. |
+| Home Assistant già configurato a mano, il collegamento automatico fallisce | Crea un «token di lunga durata» (profilo → Sicurezza), scrivilo in `stato/jarvis/secrets.json` come `"HA_TOKEN"` con `"HA_URL": "http://homeassistant:8123"`, poi `docker compose restart jarvis`. Non cancellare `stato/homeassistant`: contiene il login Amazon. |
+| VoiceStudio «non ancora pronto» | Sta scaricando i modelli: `docker compose logs -f voicestudio`. |
+| `install.sh` dice che Docker non si installa | Leggi l'errore sopra; su sistemi molto vecchi (CentOS 7/RHEL 7) non è supportato: usa Rocky/AlmaLinux 9 o Debian 12. |
+| Conflitto di rete `172.28.0.0/24` | La subnet è già usata: cambia subnet e indirizzo di nginx in `docker-compose.yml` e `trusted_proxies` in `install.sh`. |
+
+**Limiti noti:** non provato su un server reale (stack controllato con simulazioni `--dry-run`, test e controlli di sintassi): il primo collaudo vero è l'installazione sul tuo server, se un passo fallisce rilancia lo script (è sicuro) e riporta l'errore. Certificato solo autofirmato (Let's Encrypt c'è solo nell'installazione diretta). Su macchine ARM l'immagine di VoiceStudio può non esistere. Le telefonate Bluetooth (§6.13) non sono pensate per i contenitori. Il passaggio automatico di Home Assistant (`/api/onboarding`) è scritto dalla documentazione: se un passo fallisce lo script lo dice e si finisce dal browser.
+
+### 16.6 Alternativa: installazione diretta, senza Docker
+
+Installa Jarvis come servizio di sistema (`/opt/jarvis`, systemd) con nginx sul server; FreeLLMAPI e Home Assistant sono opzionali (`--freellmapi`, `--homeassistant`, in contenitore singolo, Docker o Podman). **Non include VoiceStudio.** Con questa strada: Home Assistant si apre su `https://NOME.local:8443`, FreeLLMAPI su `https://NOME.local:3443`; per i primi accessi di §16.3 al posto di `docker compose logs …` si usa `sudo journalctl -u freellmapi --no-pager | grep -i "setup code"` (e `homeassistant` per Home Assistant), e i file stanno in `/opt/jarvis/data`, `/opt/jarvis/.config/FreeLLMAPI`, `/var/lib/homeassistant`, `/etc/jarvis`. Se un collegamento di Home Assistant fallisce, vale il rimedio del token di lunga durata in §16.5 (con `"HA_URL": "http://127.0.0.1:8123"` in `/opt/jarvis/data/secrets.json`).
+
+#### 16.6.1 Installare
 
 ```
 git clone <il tuo repository> jarvis && cd jarvis        (oppure copia la cartella sul server)
-sudo ./deploy/installa.sh --prova                        # mostra cosa farebbe, senza fare niente
-sudo ./deploy/installa.sh                                # installa davvero
+sudo ./deploy/standalone/install.sh --dry-run                        # mostra cosa farebbe, senza fare niente
+sudo ./deploy/standalone/install.sh                                # installa davvero
 ```
 
-Opzioni utili: `--freellmapi` (cervello gratuito, pannello su :3443), `--ollama` (installa Ollama e scarica `gemma3:1b`, cambiabile con `--modello`), `--dominio nome --email indirizzo` (certificato vero Let's Encrypt), `--whisper`, `--piper`, `--telefono`, `--senza-proxy`, `--porta`, `--cartella`, `--password`. `./deploy/installa.sh --help` le elenca tutte.
+Opzioni utili: `--freellmapi` (cervello gratuito, pannello su :3443), `--ollama` (installa Ollama e scarica `gemma3:1b`, cambiabile con `--model`), `--domain nome --email indirizzo` (certificato vero Let's Encrypt), `--whisper`, `--piper`, `--phone`, `--no-proxy`, `--port`, `--dir`, `--password`. `./deploy/standalone/install.sh --help` le elenca tutte.
 
 Cosa fa, in ordine:
 
-1. riconosce il sistema; 2. installa i pacchetti (Python 3 + venv, nginx, openssl, rsync, espeak-ng); 3. se Node è assente o più vecchio della 20 (su Debian 12 c'è la 18) installa la **22 dal repository ufficiale NodeSource**; 4. crea l'utente di sistema `jarvis` e copia il codice in `/opt/jarvis`; 5. esegue `setup.mjs` come quell'utente (moduli, ambiente Python, voce); 6. scrive `/etc/jarvis/jarvis.env` e il servizio systemd `jarvis.service`; 7. mette davanti **nginx con HTTPS** (la password è facoltativa: `--con-password`); 8. attiva il backup notturno; 9. avvia e controlla che risponda.
+1. riconosce il sistema; 2. installa i pacchetti (Python 3 + venv, nginx, openssl, rsync, espeak-ng); 3. se Node è assente o più vecchio della 20 (su Debian 12 c'è la 18) installa la **22 dal repository ufficiale NodeSource**; 4. crea l'utente di sistema `jarvis` e copia il codice in `/opt/jarvis`; 5. esegue `setup.mjs` come quell'utente (moduli, ambiente Python, voce); 6. scrive `/etc/jarvis/jarvis.env` e il servizio systemd `jarvis.service`; 7. mette davanti **nginx con HTTPS** (la password è facoltativa: `--with-password`); 8. attiva il backup notturno; 9. avvia e controlla che risponda.
 
 Si può rilanciare quando vuoi: aggiorna il codice e **non tocca mai `data/`** né `/etc/jarvis/jarvis.env`.
 
-### 16.2 Come si raggiunge
+#### 16.6.2 Come si raggiunge
 
-- Jarvis ascolta solo su `127.0.0.1:4173`; da fuori si entra da **nginx** su `https://indirizzo-del-server` (porta 443, **non** 4173: quella parla solo HTTP). **Di serie non c'è password**: va bene su una rete di casa di cui ti fidi, e **non** si apre mai la 443 verso internet. Con `--con-password` nginx chiede utente `jarvis` e una password generata (in `/etc/jarvis/accesso.txt`). Per toglierla o metterla a mano: cancella/aggiungi le righe `auth_basic` in `/etc/nginx/conf.d/jarvis*.conf` e `sudo systemctl reload nginx`.
-- **Perché HTTPS:** il browser concede il microfono solo su `localhost` o su HTTPS. Con il certificato autofirmato (predefinito) il browser avvisa la prima volta: «Avanzate → Procedi». Con `--dominio` il certificato è vero e si rinnova da solo.
+- Jarvis ascolta solo su `127.0.0.1:4173`; da fuori si entra da **nginx** su `https://indirizzo-del-server` (porta 443, **non** 4173: quella parla solo HTTP). **Di serie non c'è password**: va bene su una rete di casa di cui ti fidi, e **non** si apre mai la 443 verso internet. Con `--with-password` nginx chiede utente `jarvis` e una password generata (in `/etc/jarvis/accesso.txt`). Per toglierla o metterla a mano: cancella/aggiungi le righe `auth_basic` in `/etc/nginx/conf.d/jarvis*.conf` e `sudo systemctl reload nginx`.
+- **Perché HTTPS:** il browser concede il microfono solo su `localhost` o su HTTPS. Con il certificato autofirmato (predefinito) il browser avvisa la prima volta: «Avanzate → Procedi». Con `--domain` il certificato è vero e si rinnova da solo.
 - **Senza password chiunque in rete può usare Jarvis** (memoria, chiavi inserite, configurazione): Jarvis non ha un'autenticazione propria (vedi §13). Non aprire mai la porta 4173 direttamente: resta su `127.0.0.1`.
-- **Senza nginx** (`--senza-proxy`): `ssh -L 4173:localhost:4173 utente@server` e poi `http://localhost:4173` sul tuo computer: il microfono funziona perché per il browser è `localhost`.
+- **Senza nginx** (`--no-proxy`): `ssh -L 4173:localhost:4173 utente@server` e poi `http://localhost:4173` sul tuo computer: il microfono funziona perché per il browser è `localhost`.
 - Le risposte arrivano a pezzi (streaming): nginx ha `proxy_buffering off`, se metti un tuo proxy fai lo stesso.
 
-### 16.3 Gli automatismi
+#### 16.6.3 Gli automatismi
 
 | Comando | A cosa serve |
 |---|---|
-| `sudo deploy/installa.sh` | installazione (e riparazione) completa |
-| `sudo deploy/aggiorna.sh /percorso/nuova/versione` | backup, copia della nuova versione, riavvio, controllo; se non risponde dice come tornare indietro (`git pull` se `/opt/jarvis` è un clone) |
-| `sudo deploy/controlla.sh` | «sta andando tutto?»: servizi, porta, HTTPS, voce, Ollama, backup, spazio |
-| `sudo deploy/backup.sh` | copia di `data/` in `/var/backups/jarvis` (14 copie, solo root; ogni notte alle 03:30 con `jarvis-backup.timer`) |
-| `sudo deploy/disinstalla.sh [--elimina-dati]` | toglie servizio e nginx; tiene i dati salvo `--elimina-dati` |
+| `sudo deploy/standalone/install.sh` | installazione (e riparazione) completa |
+| `sudo deploy/standalone/update.sh /percorso/nuova/versione` | backup, copia della nuova versione, riavvio, controllo; se non risponde dice come tornare indietro (`git pull` se `/opt/jarvis` è un clone) |
+| `sudo deploy/standalone/check.sh` | «sta andando tutto?»: servizi, porta, HTTPS, voce, Ollama, backup, spazio |
+| `sudo deploy/standalone/backup.sh` | copia di `data/` in `/var/backups/jarvis` (14 copie, solo root; ogni notte alle 03:30 con `jarvis-backup.timer`) |
+| `sudo deploy/standalone/uninstall.sh [--delete-data]` | toglie servizio e nginx; tiene i dati salvo `--delete-data` |
 | `sudo systemctl restart jarvis` · `sudo journalctl -u jarvis -f` | riavvio e log |
 
 Il servizio riparte da solo dopo un errore (`Restart=on-failure`) e all'avvio del server. È protetto: `ProtectSystem=strict`, scrive solo in `/opt/jarvis/data`. Le impostazioni (porta, `--veloce`, `JARVIS_PHONE`, chiavi come `OPENAI_API_KEY`) stanno in `/etc/jarvis/jarvis.env`; dopo averle cambiate: `sudo systemctl restart jarvis`.
 
-Per provare gli script senza installare niente: `npm test` (controlla la sintassi e simula Debian, Ubuntu, CentOS, Rocky con `--prova`).
+Per provare gli script senza installare niente: `npm test` (controlla la sintassi e simula Debian, Ubuntu, CentOS, Rocky con `--dry-run`).
 
-### 16.4 Cose da sapere
+#### 16.6.4 Cose da sapere
 
 1. **Il browser continua a servire microfono, webcam e altoparlanti**: il server ospita solo la parte backend. Per questo Jarvis sul server non ha bisogno di schede audio.
-2. **Telefonate:** su un server l'audio della chiamata passa dal Bluetooth/scheda audio **del server**, non dal tuo browser. Hanno senso solo se il server sta in casa con casse e microfono collegati. `--telefono` installa Bluetooth e oFono; la configurazione è in §6.13 e va provata sul campo (`npm run telefono:diagnosi`). Su CentOS/Rocky oFono può non essere nei repository.
+2. **Telefonate:** su un server l'audio della chiamata passa dal Bluetooth/scheda audio **del server**, non dal tuo browser. Hanno senso solo se il server sta in casa con casse e microfono collegati. `--phone` installa Bluetooth e oFono; la configurazione è in §6.13 e va provata sul campo (`npm run telefono:diagnosi`). Su CentOS/Rocky oFono può non essere nei repository.
 3. **FreeLLMAPI (cervello gratuito)**: sul Mac è l'app desktop; sul server si installa con `--freellmapi` come servizio `freellmapi.service` (immagine ufficiale `ghcr.io/tashfeenahmed/freellmapi`; Docker su Debian/Ubuntu, Podman su CentOS/Rocky/Alma), **tutto sul server**, senza tunnel:
    - il router sta su `127.0.0.1:3001` e Jarvis lo trova da solo, come sul Mac: il suo database sta in `/opt/jarvis/.config/FreeLLMAPI/freeapi.db`, proprio dove `cervello-gratis.mjs` cerca la chiave unica per l'utente `jarvis`;
    - il **pannello** si apre dal tuo computer su `https://indirizzo-del-server:3443` (stesso certificato e stesse regole di Jarvis; nginx fa da porta d'ingresso). La pagina di configurazione di Jarvis lo linka grazie a `FREELLM_DASHBOARD` in `/etc/jarvis/jarvis.env`;
@@ -797,35 +951,9 @@ Per provare gli script senza installare niente: `npm test` (controlla la sintass
    - Non installati dallo script: **VoiceStudio** (voce premium, di solito su un altro computer: si indica l'indirizzo nella pagina) e ElevenLabs/calendario/OpenAI, che sono solo chiavi da inserire nella pagina di configurazione.
 4. **Ollama sul server** usa la CPU: con `gemma3:1b` va bene; modelli grandi richiedono RAM e tempo.
 5. **Gli indirizzi `127.0.0.1`** di Python, Ollama e VoiceStudio presuppongono che tutto giri sulla stessa macchina (ed è così con questo schema).
-6. **Non provato su un server reale.** Gli script sono stati scritti con la documentazione delle distribuzioni e verificati con `--prova` e con i test, ma la prima installazione vera su Debian 12 è il collaudo: se un passo fallisce, rilancia lo script (è sicuro) e mandami l'errore.
+6. **Non provato su un server reale.** Gli script sono stati scritti con la documentazione delle distribuzioni e verificati con `--dry-run` e con i test, ma la prima installazione vera su Debian 12 è il collaudo: se un passo fallisce, rilancia lo script (è sicuro) e mandami l'errore.
 7. **CentOS 7 / RHEL 7** sono troppo vecchi (Python 3.6): usa Rocky/AlmaLinux 9 o Debian 12.
-
-### 16.5 Guida: primo accesso a FreeLLMAPI sul server (una volta sola)
-
-FreeLLMAPI è il «cervello gratuito». Sul server parte da solo, ma **va configurato una volta**: crei un account nel suo pannello e inserisci le chiavi gratuite dei fornitori. Dopo, Jarvis lo usa da solo e il pannello non serve più.
-
-1. **Apri il pannello** dal tuo computer: `https://NOMEMACCHINA.local:3443` (il nome è il risultato di `hostname` sul server, più `.local`). La prima volta il browser avvisa che il certificato non è fidato: «Avanzate → Procedi».
-2. **Ricava il codice di primo uso.** Sul server scrivi:
-   ```
-   sudo journalctl -u freellmapi --no-pager | grep -i "setup code"
-   ```
-   Risponde con una riga come `First-run setup code: EPS5GZHYTH`: il codice è la parola in fondo. Se non compare nulla, riavvia il servizio (`sudo systemctl restart freellmapi`) e ripeti il comando dopo qualche secondo: ne viene creato uno nuovo ad ogni avvio finché non esiste un account.
-3. **Crea l'account** nel pannello: inserisci il codice, poi un nome utente (o email) e una password a tua scelta. Possono essere anche inventati: servono solo per rientrare nel pannello. Jarvis **non** li usa e non li chiede mai.
-4. **Aggiungi le chiavi** nella scheda **Keys**: incolla almeno una chiave gratuita (per esempio Google AI Studio, Groq, Cerebras). Più ne metti, più Jarvis ha cervelli di riserva. Le chiavi dei fornitori si creano dai siti dei fornitori; quelle dell'app FreeLLMAPI sul Mac non si possono copiare sul server.
-5. **Torna in Jarvis** → CONFIGURA → cervello gratis. Se tutto è a posto vedi quante AI sono pronte.
-
-Se qualcosa non va:
-
-| Sintomo | Causa e rimedio |
-|---|---|
-| «FreeLLMAPI è acceso ma non ha ancora nessuna AI pronta» | Nel pannello non ci sono chiavi (o sono state rifiutate). Aggiungile in **Keys**. |
-| «Failed to fetch» creando l'account | nginx deve passare l'intestazione `Host` con la porta (`proxy_set_header Host $http_host;`): la versione attuale dello script lo fa già; se hai un file vecchio, rilancia `installa.sh`. |
-| Il pannello non si apre | `sudo /opt/jarvis/deploy/controlla.sh` e `sudo journalctl -u freellmapi -n 50`. |
-| Jarvis non trova la chiave da solo | Copia la «Unified API key» dal pannello e incollala nella pagina di Jarvis (CONFIGURA → cervello gratis). |
-| Hai perso la password del pannello | Non serve a Jarvis. Per ricreare l'account: `sudo systemctl stop freellmapi`, sposta o cancella `/opt/jarvis/.config/FreeLLMAPI/freeapi.db` (perdi le chiavi inserite), `sudo systemctl start freellmapi`, e ripeti da 2. |
-
-Nota: sulla porta 3443 non c'è nessuna password messa da noi (nginx lascia passare tutto, come per Jarvis). Quella che vedi è l'accesso di FreeLLMAPI stesso, che non si può disattivare.
 
 ---
 
-*Fine del documento. Se cambi un endpoint, una variabile, un file o un comportamento visibile, aggiorna la sezione corrispondente nello stesso intervento.*
+*Fine del documento. Se cambi un endpoint, una variabile, un file o un comportamento visibile, aggiorna la sezione corrispondente nello stesso intervento — in entrambe le lingue (`ARCHITECTURE.md` e `ARCHITECTURE.en.md`).*

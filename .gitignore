@@ -3,3 +3,5 @@ node_modules/
 data/
 __pycache__/
 *.log
+deploy/compose/stato/
+deploy/compose/.env

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ============================================================================
-# deploy/aggiorna.sh — mette sul server una nuova versione di Jarvis
+# deploy/standalone/update.sh — mette sul server una nuova versione di Jarvis
 # ============================================================================
-#   sudo /opt/jarvis/deploy/aggiorna.sh /percorso/della/nuova/versione
-#   sudo /opt/jarvis/deploy/aggiorna.sh            (se /opt/jarvis è un clone git: fa git pull)
+#   sudo /opt/jarvis/deploy/standalone/update.sh /percorso/della/nuova/versione
+#   sudo /opt/jarvis/deploy/standalone/update.sh            (se /opt/jarvis è un clone git: fa git pull)
 #
 # 1. salva i dati (backup) e il vecchio codice, 2. copia la nuova versione senza toccare data/,
 # 3. riallinea i moduli, 4. riavvia e controlla che risponda.
@@ -11,10 +11,10 @@
 # ============================================================================
 set -eu
 QUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$QUI/comune.sh"
+. "$QUI/../common.sh"
 
-[ "${1:-}" = "--prova" ] && { PROVA=1; shift; }
-[ -d "$CARTELLA" ] || errore "Jarvis non è installato in $CARTELLA (usa installa.sh)."
+case "${1:-}" in --dry-run|--prova) PROVA=1; shift ;; esac
+[ -d "$CARTELLA" ] || errore "Jarvis non è installato in $CARTELLA (usa install.sh)."
 serve_root "$@"
 
 SORGENTE="${1:-}"
@@ -44,7 +44,7 @@ fi
 dice "Moduli e ambiente"
 NODE_BIN="$(command -v node || echo /usr/bin/node)"
 come_utente "$NODE_BIN" "$CARTELLA/setup.mjs"
-esegui chmod +x "$CARTELLA"/deploy/*.sh
+esegui chmod +x "$CARTELLA"/deploy/standalone/*.sh
 
 dice "Riavvio"
 esegui systemctl daemon-reload

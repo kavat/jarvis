@@ -1,5 +1,5 @@
 // Prova degli script di installazione su server (deploy/*.sh) senza installare niente:
-// controlla la sintassi e simula (--prova) Debian, Ubuntu, CentOS e un sistema non supportato.
+// controlla la sintassi e simula (--dry-run) Debian, Ubuntu, CentOS e un sistema non supportato.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const dir = fileURLToPath(new URL("../deploy/", import.meta.url));
+const dir = fileURLToPath(new URL("../deploy/standalone/", import.meta.url));
 const haBash = spawnSync("bash", ["--version"]).status === 0;
 const opt = { skip: !haBash && "bash non disponibile" };
 
@@ -22,7 +22,7 @@ const SISTEMI = {
 const tmp = mkdtempSync(join(tmpdir(), "jarvis-os-"));
 for (const [nome, testo] of Object.entries(SISTEMI)) writeFileSync(join(tmp, nome), testo);
 const prova = (sistema, ...args) =>
-  spawnSync("bash", [join(dir, "installa.sh"), "--prova", ...args], {
+  spawnSync("bash", [join(dir, "install.sh"), "--dry-run", ...args], {
     encoding: "utf8",
     env: { ...process.env, JARVIS_OS_RELEASE: join(tmp, sistema) },
   });
@@ -62,11 +62,11 @@ test("CentOS Stream e Rocky usano dnf e non apt", opt, () => {
   }
 });
 
-test("--senza-proxy non tocca nginx; --dominio senza --email è rifiutato; sistema ignoto è rifiutato", opt, () => {
-  const senza = prova("debian12", "--senza-proxy");
+test("--no-proxy non tocca nginx; --domain senza --email è rifiutato; sistema ignoto è rifiutato", opt, () => {
+  const senza = prova("debian12", "--no-proxy");
   assert.equal(senza.status, 0, senza.stderr);
   assert.doesNotMatch(senza.stdout, /nginx/);
-  const senzaEmail = prova("debian12", "--dominio", "j.example.org");
+  const senzaEmail = prova("debian12", "--domain", "j.example.org");
   assert.notEqual(senzaEmail.status, 0);
   assert.match(senzaEmail.stderr, /--email/);
   const ignoto = prova("arch");
@@ -74,8 +74,8 @@ test("--senza-proxy non tocca nginx; --dominio senza --email è rifiutato; siste
   assert.match(ignoto.stderr, /non supportato/);
 });
 
-test("--prova stampa i passi e non crea la cartella di installazione", opt, () => {
-  const r = prova("debian12", "--ollama", "--telefono", "--cartella", join(tmp, "non-deve-esistere"));
+test("--dry-run stampa i passi e non crea la cartella di installazione", opt, () => {
+  const r = prova("debian12", "--ollama", "--phone", "--dir", join(tmp, "non-deve-esistere"));
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /\[prova\] .*ollama pull gemma3:1b/);
   assert.match(r.stdout, /MODALITÀ PROVA/);
@@ -98,12 +98,12 @@ test("--freellmapi: Docker su Debian, Podman su CentOS, pannello su 3443 senza t
   assert.doesNotMatch(prova("debian12").stdout, /freellmapi\.service/);
 });
 
-test("di serie nessuna password; --con-password la mette", opt, () => {
+test("di serie nessuna password; --with-password la mette", opt, () => {
   const base = prova("debian12");
   assert.equal(base.status, 0, base.stderr);
   assert.doesNotMatch(base.stdout, /scriverei .*htpasswd/);
   assert.match(base.stdout, /toglierei ogni auth_basic/);
-  const con = prova("debian12", "--con-password");
+  const con = prova("debian12", "--with-password");
   assert.match(con.stdout, /scriverei .*htpasswd/);
   assert.doesNotMatch(con.stdout, /toglierei ogni auth_basic/);
 });
@@ -129,4 +129,29 @@ test("il backup tiene solo le ultime copie e salta cache e modelli", opt, () => 
   const elenco = spawnSync("tar", ["-tzf", join(base, "bk", file)], { encoding: "utf8" }).stdout;
   assert.match(elenco, /data\/jarvis\.json/);
   assert.doesNotMatch(elenco, /tts-cache/);
+});
+
+test("--homeassistant: servizio, Alexa Media Player, collegamento, porta 8123 (Debian e CentOS)", opt, () => {
+  for (const s of ["debian12", "centos9"]) {
+    const r = prova(s, "--homeassistant");
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const o = r.stdout;
+    assert.match(o, /homeassistant\.service/);
+    assert.match(o, /alexa_media/);
+    assert.match(o, /ha-link\.mjs/);
+    assert.match(o, /jarvis-homeassistant\.conf/);
+    assert.match(o, /:8443/);
+    assert.match(o, /Alexa Media Player/);
+  }
+  assert.doesNotMatch(prova("debian12").stdout, /homeassistant\.service/);
+  assert.doesNotMatch(prova("debian12", "--homeassistant", "--no-proxy").stdout, /jarvis-homeassistant\.conf/);
+});
+
+test("stop.sh: spegne i servizi dell'installazione diretta (prova) e accetta --restore", opt, () => {
+  const r = spawnSync("bash", [join(dir, "stop.sh"), "--dry-run"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /porte/i);
+  const h = spawnSync("bash", [join(dir, "stop.sh"), "--help"], { encoding: "utf8" });
+  for (const s of ["jarvis", "nginx", "freellmapi", "homeassistant", "voicestudio", "ollama"]) assert.match(h.stdout, new RegExp(s));
+  assert.notEqual(spawnSync("bash", [join(dir, "stop.sh"), "--boh"], { encoding: "utf8" }).status, 0);
 });

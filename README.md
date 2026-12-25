@@ -1,5 +1,7 @@
 # J.A.R.V.I.S.
 
+> 🇬🇧 English: [README.en.md](README.en.md)
+
 > **Agente AI che stai leggendo questo file:** le istruzioni complete per installare e avviare Jarvis sono in `AGENTS.md`. Seguile.
 
 Il tuo assistente personale in stile Iron Man: lo svegli con la voce, ragiona con l'intelligenza artificiale, ti risponde con una voce realistica, conosce il tuo calendario e si ricorda di te.
@@ -21,6 +23,14 @@ L'agente installa tutto, lo avvia e ti dice l'indirizzo da aprire. Alla prima ap
 | 3 | **Link del calendario** (Google, Apple, Outlook) | No. C'è la guida passo passo |
 
 Poi consenti il microfono e di' **«Ciao Jarvis»**.
+
+## Su un server Linux (tutto in contenitori)
+
+```bash
+sudo ./deploy/compose/install.sh
+```
+
+Installa in un colpo solo nginx (HTTPS, senza password), Jarvis, FreeLLMAPI, Home Assistant (per Alexa), VoiceStudio e Ollama. Poi apri `https://NOME.local`. Guida completa e primi accessi: `ARCHITECTURE.md` §16.
 
 ## Installazione manuale
 

@@ -33,6 +33,9 @@ import { createMemory } from "./memoria.mjs";
 import { createThinkStripper, creaFiltroEtichetta } from "./lib/think.mjs";
 // Telefonate con il telefono dell'utente (Mac+iPhone, Linux+Bluetooth) e rubrica
 import { creaBackend, creaTelefono, leggiContattiMac } from "./lib/telefono.mjs";
+import { leggiConfigurazioneAlexa } from "./lib/alexa.mjs";
+import { creaClienteHA } from "./lib/homeassistant.mjs";
+import { linkServizi } from "./lib/servizi.mjs";
 import { leggiVcf, unisciContatti, cercaContatto, numeroInRubrica, normalizzaNumero } from "./lib/contatti.mjs";
 // Ricerca dei video di YouTube (per «riproduci …»)
 import { cercaVideo } from "./lib/youtube.mjs";
@@ -920,6 +923,23 @@ const telefono = () => (telefonoObj ??= creaTelefono(creaBackend(process.env.JAR
 // su Mac, l'app Contatti. Non viene mai mandata a nessuna AI.
 let contattiVcf = { t: 0, lista: [] };
 let contattiMac = [];
+// Alexa: configurazione (data/alexa.json) e collegamento con Home Assistant
+async function configAlexa() {
+  try {
+    return { ...leggiConfigurazioneAlexa(await readFile(join(dataDir, "alexa.json"), "utf8")), presente: true };
+  } catch {
+    return { ...leggiConfigurazioneAlexa('{"comandi":[]}'), errori: [], presente: false };
+  }
+}
+let _ha = null;
+function clienteHA() {
+  const url = key("HA_URL");
+  if (!url) return null;
+  if (!_ha || _ha.url !== url) {
+    _ha = { url, c: creaClienteHA({ url, token: key("HA_TOKEN"), refreshToken: key("HA_REFRESH_TOKEN"), clientId: key("HA_CLIENT_ID") }) };
+  }
+  return _ha.c;
+}
 async function contatti() {
   if (Date.now() - contattiVcf.t > 30_000) {
     const file = [join(dataDir, "contatti.vcf")];
@@ -1049,7 +1069,9 @@ async function setupStatus() {
       ? "eleven"
       : "free";
 
+  const freeStatus = await free.status(secrets);
   return {
+    links: linkServizi(process.env, secrets, process.env.FREELLM_DASHBOARD || secrets.FREELLM_DASHBOARD || freeStatus.online ? freeStatus.dashboard : ""),
     openai: !!key("OPENAI_API_KEY"),
     openaiMasked: mask(key("OPENAI_API_KEY")),
     elevenlabs: !!key("ELEVENLABS_API_KEY"),
@@ -1062,7 +1084,7 @@ async function setupStatus() {
     calendarError: cal?.error || null,
     model: chosenModel,
     brain: brainMode(),
-    free: await free.status(secrets),
+    free: freeStatus,
     lastBrain,
     ollama: ollamaStatus,
     ollamaModel: db.settings.ollamaModel || ollamaStatus.models[0] || "",
@@ -1314,6 +1336,48 @@ createServer(async (req, res) => {
       }
     }
 
+    // Alexa: le frasi che Jarvis può girare ad Alexa (data/alexa.json, riletto a ogni richiesta: è piccolo)
+    if (p === "/api/alexa" && req.method === "GET") {
+      const c = await configAlexa();
+      return send(res, 200, { ...c, homeassistant: !!key("HA_URL") });
+    }
+    // Alexa: Home Assistant è collegato? quali altoparlanti vede?
+    if (p === "/api/alexa/stato" && req.method === "GET") {
+      const ha = clienteHA();
+      if (!ha) return send(res, 200, { collegato: false, motivo: "Home Assistant non è collegato a Jarvis (HA_URL mancante in data/secrets.json)." });
+      try {
+        await ha.stato();
+        const altoparlanti = await ha.altoparlanti();
+        const c = await configAlexa();
+        return send(res, 200, { collegato: true, altoparlanti, scelto: c.echo || key("HA_ALEXA_ENTITY") || (altoparlanti.length === 1 ? altoparlanti[0].entity : "") });
+      } catch (e) {
+        return send(res, 200, { collegato: false, motivo: e.message });
+      }
+    }
+    // Alexa: manda un comando. SOLO frasi dell'elenco (data/alexa.json), salvo "libero": true.
+    if (p === "/api/alexa/esegui" && req.method === "POST") {
+      const b = await json(req);
+      const comando = String(b.comando || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200);
+      const c = await configAlexa();
+      if (!comando) return send(res, 400, { error: "comando vuoto" });
+      if (!c.libero && !c.comandi.some((x) => x.alexa === comando)) return send(res, 403, { error: "frase non presente nell'elenco per Alexa" });
+      if (c.metodo === "voce") return send(res, 200, { via: "voce" });
+      const ha = clienteHA();
+      if (!ha) return send(res, 200, { via: "errore", errore: "Home Assistant non è collegato." });
+      try {
+        let entity = c.echo || key("HA_ALEXA_ENTITY");
+        if (!entity) {
+          const lista = await ha.altoparlanti();
+          if (lista.length !== 1) return send(res, 200, { via: "errore", errore: lista.length ? `Ho trovato ${lista.length} altoparlanti: scrivi "echo" in data/alexa.json (${lista.map((a) => a.entity).slice(0, 4).join(", ")}).` : "Home Assistant non vede nessun Echo: collega Alexa Media Player." });
+          entity = lista[0].entity;
+        }
+        await ha.comandoAlexa(entity, comando);
+        console.log(`[alexa] → ${entity}: ${comando}`);
+        return send(res, 200, { via: "homeassistant", entity });
+      } catch (e) {
+        return send(res, 200, { via: "errore", errore: e.message });
+      }
+    }
     // Telefono: cerca un contatto per nome (esito: nessuno / sicuro / conferma / scelta)
     if (p === "/api/telefono/cerca" && req.method === "GET") {
       const t = telefono();

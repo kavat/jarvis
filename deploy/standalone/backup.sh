@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ============================================================================
-# deploy/backup.sh — copia i dati di Jarvis (memoria, impostazioni, chiavi, rubrica)
+# deploy/standalone/backup.sh — copia i dati di Jarvis (memoria, impostazioni, chiavi, rubrica)
 # ============================================================================
-# Parte da solo ogni notte (jarvis-backup.timer). A mano:  sudo /opt/jarvis/deploy/backup.sh
+# Parte da solo ogni notte (jarvis-backup.timer). A mano:  sudo /opt/jarvis/deploy/standalone/backup.sh
 # Salva in /var/backups/jarvis/jarvis-dati-AAAAMMGG-HHMM.tar.gz e tiene le ultime 14 copie.
 # NON salva la cache delle voci e i modelli scaricati (si rigenerano): il file resta piccolo.
 # ATTENZIONE: contiene anche le chiavi segrete (data/secrets.json): per questo il file è leggibile solo da root.
@@ -30,6 +30,13 @@ if [ -f /etc/jarvis/freellmapi.env ]; then
     tar -czf "$FL" -C /etc/jarvis freellmapi.env && echo "Salvata solo la chiave di cifratura di FreeLLMAPI: $FL"
   fi
   ls -1t "$BACKUP_DIR"/jarvis-freellmapi-*.tar.gz 2>/dev/null | tail -n +"$((TENERE + 1))" | while read -r vecchio; do rm -f "$vecchio"; done
+fi
+
+# Home Assistant (se installato): configurazione, login Amazon e dati (senza il database storico, che è grande).
+if [ -d /var/lib/homeassistant ]; then
+  HA="$BACKUP_DIR/jarvis-homeassistant-$(date +%Y%m%d-%H%M).tar.gz"
+  tar -czf "$HA" --exclude='home-assistant_v2.db*' --exclude='*.log*' -C /var/lib/homeassistant . && echo "Backup Home Assistant creato: $HA"
+  ls -1t "$BACKUP_DIR"/jarvis-homeassistant-*.tar.gz 2>/dev/null | tail -n +"$((TENERE + 1))" | while read -r vecchio; do rm -f "$vecchio"; done
 fi
 
 # Elimina le copie più vecchie, tenendo le ultime $TENERE.

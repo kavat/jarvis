@@ -19,6 +19,7 @@ import { YouTubePlayer } from "./youtube.js";
 import { leggiComandoMedia, COMANDI_SENZA_NOME, titoloBreve } from "./comandimedia.js";
 // Telefonate con il telefono dell'utente: finestra della chiamata e comandi «chiama …»
 import { ChiamataTelefono } from "./telefono.js";
+import { leggiComandoAlexa } from "./comandialexa.js";
 import { leggiComandoChiamata, capisciRisposta, PAROLE_TIPO } from "./comanditelefono.js";
 
 // Funzione abbreviata per ottenere un elemento HTML dal suo attributo id
@@ -51,6 +52,9 @@ let thinkTimerId = null;    // Riferimento al setInterval che aggiorna i secondi
 let thinkStartTime = 0;     // Timestamp di inizio elaborazione per calcolare i secondi trascorsi
 let streamAbort = null;     // AbortController della risposta in corso: serve al tasto R per annullarla
 let inChiamata = false;     // True durante una telefonata: Jarvis NON esegue nessun comando finché non finisce
+let silenzioAlexaFino = 0;  // Dopo aver parlato ad Alexa Jarvis non ascolta per un po': non deve prendere per comandi le risposte di Alexa
+let alexaConfig = { libero: false, comandi: [] };
+let alexaLetta = 0;
 let chiamataInAttesa = null; // Domanda aperta di Jarvis per la telefonata («intendi Mario Rossi?»)
 let fraseDetteRecenti = []; // ultime frasi pronunciate da Jarvis: servono a riconoscere il suo stesso eco
 let lastActivity = Date.now(); // ultimo momento di dialogo: serve al ritorno automatico in attesa
@@ -437,7 +441,7 @@ function aggiornaIndicatoreMic() {
 const ears = new Ears({
   onFinal: (text, meta) => {
     if (!text) return;
-    if (inChiamata) return; // telefonata in corso: nessun comando
+    if (inChiamata || Date.now() < silenzioAlexaFino) return; // telefonata o Alexa che risponde: nessun comando
     if (meta?.echo) return; // sentito mentre il microfono era chiuso: è l'eco della voce di Jarvis
     // Rete di sicurezza: se ricalca ciò che Jarvis ha appena detto, è la sua voce, non la tua.
     if (sembraEco(text, fraseDetteRecenti.map((f) => f.text))) {
@@ -488,9 +492,9 @@ function ensureNetBanner() {
     banner.id = "netBanner";
     banner.style.cssText = [
       "position:fixed",
-      "top:12px",
-      "left:50%",
-      "transform:translateX(-50%)",
+      "bottom:58px",   // subito sopra l'indicatore del microfono (#micState, bottom:16px)
+      "left:18px",
+      "max-width:min(560px,calc(100vw - 36px))",
       "z-index:80",
       "padding:5px 14px",
       "border-radius:999px",
@@ -707,6 +711,19 @@ function openSetup() {
   // Il pannello di FreeLLMAPI è dove lo ha trovato il server (di solito la porta 3001).
   const dash = $("freeDash");
   if (dash && /^https?:\/\//.test(s.free?.dashboard || "")) dash.href = s.free.dashboard;
+
+  // Link diretti ai pannelli (FreeLLMAPI, Home Assistant, VoiceStudio): compaiono solo quelli che il server conosce.
+  const link = s.links || {};
+  let qualcuno = false;
+  for (const [id, url] of [["linkFreellmapi", link.freellmapi], ["linkHomeassistant", link.homeassistant], ["linkVoicestudio", link.voicestudio]]) {
+    const a = $(id);
+    if (!a) continue;
+    const ok = /^https?:\/\//.test(url || "");
+    a.hidden = !ok;
+    if (ok) { a.href = url; qualcuno = true; }
+  }
+  const serviziBox = $("serviziBox");
+  if (serviziBox) serviziBox.hidden = !qualcuno;
 
   const setupEl = $("setup");
   if (setupEl) {
@@ -988,7 +1005,7 @@ function isGreetingOnly(text) {
  * @param {string} rawText - Frase riconosciuta da Ears
  */
 function handleVoiceInput(rawText) {
-  if (inChiamata) return; // telefonata in corso: nessun comando
+  if (inChiamata || Date.now() < silenzioAlexaFino) return; // telefonata o Alexa che risponde: nessun comando
   const wake = (state.settings.wakeWord || "jarvis").toLowerCase().trim();
   const lower = rawText.toLowerCase().trim();
 
@@ -1046,6 +1063,61 @@ function handleVoiceInput(rawText) {
   }
 
   handleIntent(cleaned, { daVoce: true });
+}
+
+// ----------------------------------------------------------------------------
+// Alexa
+// ----------------------------------------------------------------------------
+/** Rilegge le frasi per Alexa dal server (al massimo ogni 10 secondi, senza far aspettare nessuno). */
+function aggiornaAlexaSeVecchia() {
+  if (Date.now() - alexaLetta < 10_000) return;
+  alexaLetta = Date.now();
+  api("/api/alexa")
+    .then((c) => {
+      alexaConfig = { libero: !!c.libero, comandi: Array.isArray(c.comandi) ? c.comandi : [] };
+      if (c.errori?.length) debug("debugError", `ALEXA: ${c.errori[0]}`);
+    })
+    .catch(() => {});
+}
+
+/**
+ * Gira una frase ad Alexa (di serie tramite Home Assistant, vedi lib/homeassistant.mjs).
+ * Mentre Alexa risponde Jarvis non ascolta (altrimenti la sua risposta sembrerebbe un comando).
+ */
+async function gestisciAlexa(cmd) {
+  const chi = state.settings.addressAs;
+  if (cmd.tipo === "per-alexa") {
+    // Stai parlando direttamente ad Alexa: Jarvis sta zitto e non ascolta la sua risposta.
+    silenzioAlexaFino = Date.now() + 8_000;
+    return;
+  }
+  if (cmd.tipo === "alexa-sconosciuta") {
+    return speak(`Non ho questa frase tra quelle per Alexa, ${chi}.`);
+  }
+  silenzioAlexaFino = Date.now() + 25_000; // provvisorio: copre anche il tempo in cui Jarvis parla
+  // Il server controlla che la frase sia nell'elenco e la manda ad Alexa tramite Home Assistant (dietro le quinte);
+  // solo con "metodo": "voce" in data/alexa.json risponde «via: voce» e allora Jarvis la dice ad alta voce.
+  let esito;
+  try {
+    esito = await api("/api/alexa/esegui", { method: "POST", body: JSON.stringify({ comando: cmd.comando }) });
+  } catch (err) {
+    silenzioAlexaFino = 0;
+    debug("debugError", `ALEXA: ${err?.message || err}`);
+    return speak(`Non riesco a parlare con Alexa, ${chi}.`);
+  }
+  if (esito.via === "errore") {
+    silenzioAlexaFino = 0;
+    showReply(esito.errore || "Alexa non risponde.");
+    return speak(`Alexa non è raggiungibile, ${chi}.`);
+  }
+  speak(cmd.risposta || `Lo chiedo ad Alexa, ${chi}.`);
+  if (esito.via === "voce") {
+    await attendiFineVoce();
+    speak(`Alexa, ${cmd.comando}`, { alexa: true });
+  }
+  await attendiFineVoce();
+  silenzioAlexaFino = Date.now() + 6_000; // Alexa risponde («va bene», «ok»…): Jarvis non la scambia per un comando
+  debug("debugState", `ALEXA ← «${cmd.comando}» (${esito.via})`);
 }
 
 // ----------------------------------------------------------------------------
@@ -1213,6 +1285,11 @@ async function handleIntent(text, { daVoce = false } = {}) {
     if (Date.now() - chiamataInAttesa.t > 30_000) chiamataInAttesa = null;
     else if (await rispondiADomandaChiamata(cleanCmd)) return;
   }
+
+  // Alexa: «dì ad Alexa …» o una frase dell'elenco (data/alexa.json)
+  aggiornaAlexaSeVecchia();
+  const alx = leggiComandoAlexa(cleanCmd, alexaConfig);
+  if (alx) return gestisciAlexa(alx);
 
   // Telefono: «chiama CONTATTO»
   const tel = leggiComandoChiamata(cleanCmd);
@@ -1636,6 +1713,7 @@ async function boot() {
   avviaAscolto();
   avviaControlloInattivita();
   setInterval(aggiornaIndicatoreMic, 250);
+  aggiornaAlexaSeVecchia();
   aggiornaIndicatoreMic();
 
   fetch("/api/voice/health")

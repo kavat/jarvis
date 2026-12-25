@@ -1,0 +1,105 @@
+# ============================================================================
+# J.A.R.V.I.S. a microservizi — un contenitore per ogni pezzo
+# ============================================================================
+#   nginx         porta d'ingresso HTTPS (443 Jarvis · 3443 FreeLLMAPI · 8443 Home Assistant · 3943 VoiceStudio)
+#   jarvis        il server di Jarvis (Node) + il micro-servizio Python della voce
+#   freellmapi    cervello gratuito            (profilo «freellmapi»)
+#   homeassistant Home Assistant per Alexa     (profilo «homeassistant»)
+#   voicestudio   voce premium VoiceStudio     (profilo «voicestudio»)
+#   ollama        cervello locale, facoltativo (profilo «ollama»)
+#
+# Quali profili sono attivi lo decide COMPOSE_PROFILES nel file .env (lo scrive install.sh).
+# Si usa con:  docker compose up -d   (dalla cartella deploy/compose)
+# ============================================================================
+name: jarvis
+
+x-comune: &comune
+  restart: unless-stopped
+  networks: [rete]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  nginx:
+    <<: *comune
+    image: nginx:1.27-alpine
+    ports:
+      - "443:443"     # Jarvis
+      - "3443:3443"   # pannello FreeLLMAPI
+      - "8443:8443"   # Home Assistant
+      - "3943:3943"   # VoiceStudio
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./stato/tls:/etc/nginx/tls:ro
+    depends_on:
+      - jarvis
+    networks:
+      rete:
+        ipv4_address: 172.28.0.2   # fisso: Home Assistant si fida solo di questo indirizzo come proxy
+
+  jarvis:
+    <<: *comune
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    image: jarvis-app:locale
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+      FREELLM_URL: http://freellmapi:3001/v1
+      FREELLM_DASHBOARD: ${FREELLM_DASHBOARD:-}          # link diretti mostrati nella pagina di configurazione di Jarvis
+      HA_DASHBOARD: ${HA_DASHBOARD:-}
+      VOICESTUDIO_DASHBOARD: ${VOICESTUDIO_DASHBOARD:-}
+      OLLAMA_BASE_URL: http://ollama:11434
+      JARVIS_OLLAMA_MODEL: ${OLLAMA_MODELLO:-gemma3:1b}
+      VOICESTUDIO_URL: http://voicestudio:3900
+      OMNIVOICE_API_KEY: ${OMNIVOICE_API_KEY:-}
+    volumes:
+      - ./stato/jarvis:/app/data
+      - ./stato/freellmapi:/xdg/FreeLLMAPI   # Jarvis legge da qui la chiave unica di FreeLLMAPI
+    ports:
+      - "127.0.0.1:4173:4173"   # solo per prove dal server stesso
+
+  freellmapi:
+    <<: *comune
+    profiles: [freellmapi]
+    image: ghcr.io/tashfeenahmed/freellmapi:${FREELLMAPI_VERSIONE:-v0.16.16}
+    user: "1000:1000"
+    env_file: ./stato/freellmapi.env
+    volumes:
+      - ./stato/freellmapi:/data
+
+  homeassistant:
+    <<: *comune
+    profiles: [homeassistant]
+    image: ghcr.io/home-assistant/home-assistant:${HA_VERSIONE:-stable}
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - ./stato/homeassistant:/config
+
+  voicestudio:
+    <<: *comune
+    profiles: [voicestudio]
+    image: ghcr.io/debpalash/voicestudio:${VOICESTUDIO_VERSIONE:-stable}
+    environment:
+      OMNIVOICE_API_KEY: ${OMNIVOICE_API_KEY:-}
+      OMNIVOICE_DATA_DIR: /app/omnivoice_data
+      OMNIVOICE_ANALYTICS_DISABLED: "1"
+      OMNIVOICE_ALLOWED_HOSTS: voicestudio,${JARVIS_HOST:-localhost}
+    shm_size: 2g
+    volumes:
+      - ./stato/voicestudio:/app/omnivoice_data
+
+  ollama:
+    <<: *comune
+    profiles: [ollama]
+    image: ollama/ollama:latest
+    volumes:
+      - ./stato/ollama:/root/.ollama
+
+networks:
+  rete:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

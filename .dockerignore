@@ -1,0 +1,11 @@
+node_modules
+.venv
+.git
+__pycache__
+*.log
+data/*
+!data/*.esempio.*
+deploy/compose/stato
+tests
+*.md
+!README.md
