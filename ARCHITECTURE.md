@@ -821,7 +821,7 @@ La prima installazione scarica parecchio (circa 2,4 GB di modelli per VoiceStudi
 | `docker-compose.yml` | i servizi, i profili, la rete interna `172.28.0.0/24` (nginx ha l'indirizzo fisso `172.28.0.2`) |
 | `Dockerfile` | immagine di Jarvis: Node 22 + Python (edge-tts) + espeak-ng, utente non-root |
 | `nginx.conf` | porte 443/3443/8443/3943 → servizi, WebSocket, nessuna password; i nomi si risolvono a ogni richiesta, quindi nginx parte anche se un servizio facoltativo manca |
-| `install.sh` · `check.sh` · `update.sh` · `backup.sh` · `environment.sh` | installazione, verifica, aggiornamento, backup, utilità comune |
+| `install.sh` · `info.sh` · `check.sh` · `update.sh` · `backup.sh` · `environment.sh` | installazione, verifica, aggiornamento, backup, utilità comune |
 | `.env` | indirizzo, fuso orario, servizi attivi (`COMPOSE_PROFILES`), chiave di VoiceStudio, modello di Ollama (scritto dallo script) |
 | `stato/` | **tutti i dati**: `jarvis/` (la cartella `data/` di Jarvis), `freellmapi/`, `homeassistant/`, `voicestudio/`, `ollama/`, `tls/` |
 
@@ -864,7 +864,7 @@ Tutti i comandi si lanciano dalla cartella `deploy/compose`.
 | Cosa vuoi | Comando |
 |---|---|
 | Sta andando tutto? | `sudo ./check.sh` |
-| Aggiornare (backup → ricostruzione → riavvio) | `sudo ./update.sh` (se la cartella è un clone git fa prima `git pull`; altrimenti copia prima la nuova versione sopra la cartella, **senza cancellare `stato/` e `.env`**) |
+| Aggiornare (backup → ricostruzione → riavvio) e **applicare ogni correzione del progetto a un'installazione già fatta** (configurazioni, rete, link, firewall: nessun comando a mano) | `sudo ./update.sh` (se la cartella è un clone git fa prima `git pull`; altrimenti copia prima la nuova versione sopra la cartella, **senza cancellare `stato/` e `.env`**) |
 | Backup a mano | `sudo ./backup.sh` → `/var/backups/jarvis-stack` (14 copie, solo root; ogni notte alle 03:30 da solo; contiene chiavi e login: custodiscilo) |
 | Vedere i messaggi di un servizio | `docker compose logs -f jarvis` (o `freellmapi`, `homeassistant`, `voicestudio`, `ollama`, `nginx`) |
 | Riavviare un servizio | `docker compose restart jarvis` |

@@ -158,6 +158,12 @@ http:
     - 172.28.0.0/24
 FINE_HACFG
   fi
+  # Riparazione automatica di installazioni precedenti: Home Assistant deve fidarsi di tutta la rete dei contenitori.
+  HA_RIAVVIO=0
+  if [ "$PROVA" != 1 ] && [ -f "$STATO/homeassistant/configuration.yaml" ] && grep -qE '^ +- 172\.28\.0\.2 *$' "$STATO/homeassistant/configuration.yaml"; then
+    sed -i -E 's#^( +- )172\.28\.0\.2 *$#\1172.28.0.0/24#' "$STATO/homeassistant/configuration.yaml"
+    ok "configurazione di Home Assistant aggiornata (trusted_proxies = rete dei contenitori)"; HA_RIAVVIO=1
+  fi
   if [ "$PROVA" = 1 ] || [ ! -d "$STATO/homeassistant/custom_components/alexa_media" ]; then
     # Integrazione «Alexa Media Player» (alandtse/alexa_media_player, Apache-2.0): comanda gli Echo da Home Assistant.
     esegui curl -fsSL -o /tmp/alexa_media.tar.gz https://github.com/alandtse/alexa_media_player/archive/HEAD.tar.gz
@@ -168,6 +174,12 @@ fi
 
 # ---------------------------------------------------------------------------
 dice "5/7  Costruzione e avvio dei contenitori (la prima volta scarica parecchio: pazienza)"
+# Riparazione automatica: una rete creata con la versione vecchia (senza ip_range) va ricreata, altrimenti nginx non prende il suo IP.
+# I contenitori vengono ricreati; i dati in stato/ non si toccano.
+if [ "$PROVA" != 1 ] && docker network inspect jarvis_rete >/dev/null 2>&1 && ! docker network inspect jarvis_rete 2>/dev/null | grep -q '172.28.0.128/25'; then
+  avviso "Rete dei contenitori da aggiornare: ricreo i contenitori (i dati restano)."
+  $DCF down || true
+fi
 # Le porte devono essere libere: se c'è ancora l'installazione diretta (standalone) i contenitori non partono.
 if [ "$PROVA" != 1 ] && command -v ss >/dev/null 2>&1 && [ -z "$($DCF ps -q 2>/dev/null)" ]; then
   OCCUPATE=""
@@ -179,6 +191,7 @@ fi
 esegui $DCF build
 esegui $DCF pull --ignore-buildable
 esegui $DCF up -d
+[ "${HA_RIAVVIO:-0}" != 1 ] || { $DCF restart homeassistant || true; ok "Home Assistant riavviato con la configurazione nuova"; }
 if [ "$OLLAMA" = 1 ]; then
   dice "     Modello locale $MODELLO"
   if [ "$PROVA" = 1 ]; then printf '  [prova] %s exec -T ollama ollama pull %s\n' "$DCF" "$MODELLO"

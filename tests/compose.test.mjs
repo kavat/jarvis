@@ -95,3 +95,13 @@ test("compose: info.sh esiste, mostra setup code e chiave VoiceStudio; install.s
   assert.match(inst, /info\.sh/);
   assert.equal(spawnSync("bash", ["-n", join(dir, "info.sh")]).status, 0);
 });
+
+test("compose: update.sh rilancia install.sh con le scelte salvate; install.sh ripara da solo vecchie installazioni", () => {
+  const up = readFileSync(join(dir, "update.sh"), "utf8");
+  assert.match(up, /exec "\$QUI\/install\.sh"/);
+  assert.match(up, /--no-voicestudio/);
+  const inst = readFileSync(join(dir, "install.sh"), "utf8");
+  assert.match(inst, /172\.28\.0\.0\/24/);          // migra trusted_proxies
+  assert.match(inst, /172\.28\.0\.128\/25/);        // ricrea la rete vecchia
+  assert.match(inst, /HA_RIAVVIO/);
+});

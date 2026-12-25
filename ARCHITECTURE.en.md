@@ -823,7 +823,7 @@ The first installation downloads a lot (about 2.4 GB of models for VoiceStudio, 
 | `docker-compose.yml` | the services, the profiles, the internal network `172.28.0.0/24` (nginx has the fixed address `172.28.0.2`) |
 | `Dockerfile` | Jarvis image: Node 22 + Python (edge-tts) + espeak-ng, non-root user |
 | `nginx.conf` | ports 443/3443/8443/3943 → services, WebSocket, no password; names are resolved at every request, so nginx starts even if an optional service is missing |
-| `install.sh` · `check.sh` · `update.sh` · `backup.sh` · `environment.sh` | installation, check, update, backup, shared helper |
+| `install.sh` · `info.sh` · `check.sh` · `update.sh` · `backup.sh` · `environment.sh` | installation, check, update, backup, shared helper |
 | `.env` | address, time zone, active services (`COMPOSE_PROFILES`), VoiceStudio key, Ollama model (written by the script) |
 | `stato/` | **all the data** ("stato" = state): `jarvis/` (Jarvis's `data/` folder), `freellmapi/`, `homeassistant/`, `voicestudio/`, `ollama/`, `tls/` |
 
@@ -866,7 +866,7 @@ All commands are run from the `deploy/compose` folder.
 | What you want | Command |
 |---|---|
 | Is everything working? | `sudo ./check.sh` |
-| Update (backup → rebuild → restart) | `sudo ./update.sh` (if the folder is a git clone it first does `git pull`; otherwise first copy the new version over the folder, **without deleting `stato/` and `.env`**) |
+| Update (backup → rebuild → restart) and **apply every project fix to an existing installation** (configs, network, links, firewall: no manual commands) | `sudo ./update.sh` (if the folder is a git clone it first does `git pull`; otherwise first copy the new version over the folder, **without deleting `stato/` and `.env`**) |
 | Backup by hand | `sudo ./backup.sh` → `/var/backups/jarvis-stack` (14 copies, root only; every night at 03:30 by itself; it contains keys and logins: keep it safe) |
 | See a service's messages | `docker compose logs -f jarvis` (or `freellmapi`, `homeassistant`, `voicestudio`, `ollama`, `nginx`) |
 | Restart a service | `docker compose restart jarvis` |

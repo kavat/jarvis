@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
-# deploy/compose/update.sh — aggiorna Jarvis e i servizi, tenendo i dati.
+# deploy/compose/update.sh — aggiorna Jarvis e i servizi, tenendo i dati e le scelte fatte all'installazione.
 #   sudo ./update.sh            (se la cartella è un clone git fa prima git pull)
-# Immagini dei servizi (nginx, FreeLLMAPI, Home Assistant, VoiceStudio): riscaricate; Jarvis: ricostruito dal codice.
+# Rilancia install.sh con le stesse scelte di prima (servizi e modello letti da .env): così ogni correzione
+# del progetto (configurazione, rete, link, avahi, firewall…) si applica da sola anche a un'installazione esistente.
+# Jarvis viene ricostruito dal codice nuovo, le immagini degli altri servizi riscaricate.
 set -eu
-. "$(dirname "${BASH_SOURCE[0]}")/environment.sh"
-case "${1:-}" in --dry-run|--prova) echo "[dry-run] git pull; $DCF build; pull; up -d (backup first)"; exit 0 ;; esac
+QUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+case "${1:-}" in --dry-run|--prova) echo "[dry-run] backup; git pull; install.sh con le scelte salvate in .env (build, pull, up -d, riparazioni)"; exit 0 ;; esac
+. "$QUI/environment.sh"
 "$QUI/backup.sh" || echo "  ! backup non riuscito: continuo comunque"
 if [ -d "$QUI/../../.git" ]; then git -C "$QUI/../.." pull --ff-only || echo "  ! git pull non riuscito: uso il codice che c'è"; fi
-$DCF build
-$DCF pull --ignore-buildable || true
-$DCF up -d --remove-orphans
-docker image prune -f >/dev/null 2>&1 || true
-echo "  ✓ aggiornato. Controllo:  $QUI/check.sh"
+leggi() { sed -n "s/^$1=//p" "$QUI/.env" 2>/dev/null | head -n1; }
+PROFILI=",$(leggi COMPOSE_PROFILES),"
+OPZ=""
+if [ -f "$QUI/.env" ]; then
+  case "$PROFILI" in *,freellmapi,*) ;; *) OPZ="$OPZ --no-freellmapi" ;; esac
+  case "$PROFILI" in *,homeassistant,*) ;; *) OPZ="$OPZ --no-homeassistant" ;; esac
+  case "$PROFILI" in *,voicestudio,*) ;; *) OPZ="$OPZ --no-voicestudio" ;; esac
+  case "$PROFILI" in *,ollama,*) ;; *) OPZ="$OPZ --no-ollama" ;; esac
+  M="$(leggi OLLAMA_MODELLO)"; [ -z "$M" ] || OPZ="$OPZ --model $M"
+fi
+# shellcheck disable=SC2086
+exec "$QUI/install.sh" $OPZ
