@@ -51,7 +51,7 @@ test("nginx.conf: quattro porte HTTPS, servizi risolti a ogni richiesta, nessuna
 
 test("Home Assistant si fida solo dell'indirizzo fisso di nginx", () => {
   const i = leggi("install.sh");
-  assert.match(i, /trusted_proxies:\n\s+- 172\.28\.0\.2/);
+  assert.match(i, /trusted_proxies:\n\s+- 172\.28\.0\.0\/24/);
 });
 
 test("install.sh --dry-run: Debian 12 e Rocky 9 con tutti i servizi", opt, () => {
@@ -85,4 +85,13 @@ test("compose: l'IP fisso di nginx non può essere preso dagli altri contenitori
   const y = readFileSync(new URL("../deploy/compose/docker-compose.yml", import.meta.url), "utf8");
   assert.match(y, /ipv4_address: 172\.28\.0\.2/);
   assert.match(y, /ip_range: 172\.28\.0\.128\/25/);
+});
+
+test("compose: info.sh esiste, mostra setup code e chiave VoiceStudio; install.sh lo richiama in fondo", () => {
+  const info = readFileSync(join(dir, "info.sh"), "utf8");
+  assert.match(info, /setup code/);
+  assert.match(info, /OMNIVOICE_API_KEY/);
+  const inst = readFileSync(join(dir, "install.sh"), "utf8");
+  assert.match(inst, /info\.sh/);
+  assert.equal(spawnSync("bash", ["-n", join(dir, "info.sh")]).status, 0);
 });

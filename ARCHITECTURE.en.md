@@ -829,11 +829,13 @@ The first installation downloads a lot (about 2.4 GB of models for VoiceStudio, 
 
 To **move everything to another server**: `docker compose down`, copy the project folder **with `stato/` and `.env`**, run `install.sh`.
 
-How the containers talk to each other: Jarvis uses `http://freellmapi:3001/v1`, `http://homeassistant:8123`, `http://voicestudio:3900`, `http://ollama:11434` (variables `FREELLM_URL`, `VOICESTUDIO_URL`, `OLLAMA_BASE_URL`, `JARVIS_OLLAMA_MODEL`; `HA_URL` is in `data/secrets.json`). The FreeLLMAPI data folder is also mounted inside Jarvis (`/xdg/FreeLLMAPI`): so Jarvis finds the single key by itself. Home Assistant trusts only nginx as a proxy (`trusted_proxies: 172.28.0.2`).
+How the containers talk to each other: Jarvis uses `http://freellmapi:3001/v1`, `http://homeassistant:8123`, `http://voicestudio:3900`, `http://ollama:11434` (variables `FREELLM_URL`, `VOICESTUDIO_URL`, `OLLAMA_BASE_URL`, `JARVIS_OLLAMA_MODEL`; `HA_URL` is in `data/secrets.json`). The FreeLLMAPI data folder is also mounted inside Jarvis (`/xdg/FreeLLMAPI`): so Jarvis finds the single key by itself. Home Assistant trusts as proxy only the internal container network (`trusted_proxies: 172.28.0.0/24`; nginx has the fixed address `172.28.0.2`, the other containers get addresses from `.128` up). Without this line Home Assistant answers «400 Bad Request» behind nginx.
 
 ### 16.3 First logins (once only)
 
 Three services want an action from you the first time. Ollama and nginx do not: they are already ready. The `docker compose …` commands are run from the `deploy/compose` folder.
+
+**Shortcut:** `sudo ./deploy/compose/info.sh` shows everything together (FreeLLMAPI's «setup code» already extracted from the logs, the API key VoiceStudio asks for, and the Alexa steps). The installer runs it by itself at the end; you can re-run it any time.
 
 **A) FreeLLMAPI — free brain**
 

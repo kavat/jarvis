@@ -155,7 +155,7 @@ default_config:
 http:
   use_x_forwarded_for: true
   trusted_proxies:
-    - 172.28.0.2
+    - 172.28.0.0/24
 FINE_HACFG
   fi
   if [ "$PROVA" = 1 ] || [ ! -d "$STATO/homeassistant/custom_components/alexa_media" ]; then
@@ -229,7 +229,7 @@ default_config:
 http:
   use_x_forwarded_for: true
   trusted_proxies:
-    - 172.28.0.2
+    - 172.28.0.0/24
 
 homeassistant:
   auth_providers:
@@ -333,3 +333,7 @@ printf '\n  Controllo:     sudo %s/check.sh\n' "$QUI"
 printf '  Aggiornamento: sudo %s/update.sh\n' "$QUI"
 printf '  Fermare tutto: cd %s && %s down\n' "$QUI" "$DC"
 printf '%s============================================================%s\n' "$NEGRETTO" "$FINE"
+# In fondo, bene in vista: codici dei primi accessi (setup code di FreeLLMAPI, chiave di VoiceStudio, Alexa).
+[ "$PROVA" = 1 ] || bash "$QUI/info.sh" || true
+[ "$PROVA" != 1 ] || printf '\n  [prova] qui verrebbero mostrati i codici dei primi accessi (info.sh)\n'
+printf '\n  Per rivedere questi codici in qualsiasi momento:  sudo %s/info.sh\n' "$QUI"
