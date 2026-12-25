@@ -20,6 +20,7 @@ import { leggiComandoMedia, COMANDI_SENZA_NOME, titoloBreve } from "./comandimed
 // Telefonate con il telefono dell'utente: finestra della chiamata e comandi «chiama …»
 import { ChiamataTelefono } from "./telefono.js";
 import { leggiComandoAlexa } from "./comandialexa.js";
+import { leggiComandoTV, ignoraPerTV } from "./comanditv.js";
 import { leggiComandoChiamata, capisciRisposta, PAROLE_TIPO } from "./comanditelefono.js";
 
 // Funzione abbreviata per ottenere un elemento HTML dal suo attributo id
@@ -41,6 +42,7 @@ let state = {
 
 // Variabili di stato operative per il ciclo di ascolto, pensiero e parola
 let awake = false;          // Indica se l'assistente è attivo e in ascolto diretto
+let modalitaTV = localStorage.getItem("jarvis_tv") === "1"; // TV accesa: si dà retta solo a chi dice «Jarvis»
 let sleeping = false;       // Indica se l'assistente è stato messo in standby/pausa
 let busy = false;           // Evita di avviare due richieste AI contemporaneamente
 let speaking = false;       // True mentre la voce sta riproducendo audio (anti-eco)
@@ -110,7 +112,7 @@ function ensureControlsAccessible() {
     }
   }
 
-  ["setupBtn", "pauseBtn", "fsBtn"].forEach((btnId) => {
+  ["setupBtn", "pauseBtn", "tvBtn", "fsBtn"].forEach((btnId) => {
     const btn = $(btnId);
     if (!btn) return;
     btn.hidden = false;
@@ -435,6 +437,15 @@ function spiegaErroreMic(err) {
  *   MIC SPENTO   = in pausa o senza permesso/microfono
  *   IN CHIAMATA  = telefonata in corso: Jarvis non ascolta
  */
+/** Accende/spegne la modalità televisione (ricordata al prossimo avvio) e aggiorna il pulsante. */
+function impostaModalitaTV(on) {
+  modalitaTV = !!on;
+  try { localStorage.setItem("jarvis_tv", modalitaTV ? "1" : "0"); } catch { /* storage non disponibile */ }
+  const b = $("tvBtn");
+  if (b) { b.classList.toggle("on", modalitaTV); b.setAttribute("aria-pressed", String(modalitaTV)); }
+  aggiornaIndicatoreMic();
+}
+
 function aggiornaIndicatoreMic() {
   const el = $("micState");
   if (!el) return;
@@ -443,6 +454,7 @@ function aggiornaIndicatoreMic() {
   else if (!ears.stream && ears.engine !== "browser") [stato, testo] = ["spento", micErrore ? "MIC BLOCCATO · VEDI AVVISO" : "MIC NON ATTIVO"];
   else if (ears.paused) [stato, testo] = ["spento", "MIC IN PAUSA"];
   else if (ears.muted || speaking || mouth.busy) [stato, testo] = ["parla", "STO PARLANDO"];
+  else if (modalitaTV && !sleeping) [stato, testo] = ["attesa", `MODALITÀ TV · DÌ «${(state.settings.wakeWord || "jarvis").toUpperCase()}»`];
   else if (awake && !sleeping) [stato, testo] = ["ascolto", "IN ASCOLTO"];
   else [stato, testo] = ["attesa", `DÌ «${(state.settings.wakeWord || "jarvis").toUpperCase()}»`];
   if (el.dataset.stato !== stato) el.dataset.stato = stato;
@@ -1055,6 +1067,12 @@ function handleVoiceInput(rawText) {
     return;
   }
 
+  // Modalità televisione: la TV parla forte e il microfono la sente. Si risponde solo se nella frase c'è «Jarvis».
+  if (ignoraPerTV(modalitaTV, hasWakeWord(lower, wake))) {
+    debug("debugError", `TV: ignorato «${rawText.slice(0, 40)}»`);
+    return;
+  }
+
   // Mentre un video suona, il microfono sente anche la musica: si dà retta solo a chi dice
   // «Jarvis …» oppure a un semplice comando per il video (pausa, volume, chiudi…).
   if (youtube.inRiproduzione && !hasWakeWord(lower, wake)) {
@@ -1308,6 +1326,15 @@ async function handleIntent(text, { daVoce = false } = {}) {
     else if (await rispondiADomandaChiamata(cleanCmd)) return;
   }
 
+  // «modalità televisione» (accesa/spenta)
+  const tvCmd = leggiComandoTV(cleanCmd);
+  if (tvCmd) {
+    impostaModalitaTV(tvCmd === "on");
+    return speak(tvCmd === "on"
+      ? `Modalità televisione attiva, ${state.settings.addressAs}: ti ascolto solo se dici «${state.settings.wakeWord || "Jarvis"}».`
+      : `Modalità televisione disattivata, ${state.settings.addressAs}.`);
+  }
+
   // Alexa: «dì ad Alexa …» o una frase dell'elenco (data/alexa.json)
   aggiornaAlexaSeVecchia();
   const alx = leggiComandoAlexa(cleanCmd, alexaConfig);
@@ -1550,6 +1577,15 @@ function bindUI() {
     e.preventDefault();
     e.stopPropagation();
     togglePause();
+  });
+
+  // Pulsante TV (modalità televisione)
+  impostaModalitaTV(modalitaTV);
+  $("tvBtn")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    impostaModalitaTV(!modalitaTV);
+    speak(modalitaTV ? `Modalità televisione attiva: ti ascolto solo se dici «${state.settings.wakeWord || "Jarvis"}».` : "Modalità televisione disattivata.");
   });
 
   // Pulsante SCHERMO INTERO

@@ -133,6 +133,7 @@ Se scegli **Ollama** come cervello e non usi voci a pagamento, le domande restan
 | `youtube.js` | Lettore YouTube in **una sola** finestra olografica (IFrame Player API), passa al risultato successivo se un video non è incorporabile | Browser |
 | `telefono.js` | Finestra della chiamata, cronometro, TERMINA; durante la chiamata Jarvis non esegue comandi | Browser |
 | `comanditelefono.js` | Capisce «chiama *contatto*» e le risposte sì/no/scelta | Browser |
+| `comanditv.js` | «Modalità televisione»: con la TV accesa Jarvis risponde solo se nella frase c'è il suo nome. Si accende con «Jarvis, modalità televisione» o col pulsante **TV**, si spegne con «Jarvis, disattiva la modalità televisione» o col pulsante; la scelta resta anche dopo aver ricaricato la pagina | Browser |
 | `comandialexa.js` | Capisce «dì ad Alexa …» e sceglie quale frase girare ad Alexa (solo quelle dell'elenco, salvo modalità libera) | Browser |
 | `lib/alexa.mjs` | Controlla e ripulisce `data/alexa.json` (l'elenco delle frasi per Alexa) | Node |
 | `comandimedia.js` | Comandi vocali per i video: «riproduci…», pausa, riprendi, volume, prossimo, chiudi | Browser |

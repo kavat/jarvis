@@ -123,6 +123,7 @@ body[data-mode="sleep"] #hint { opacity: 1; }
 body.show-controls #controls { opacity: 1; }
 #controls button, dialog button { display: flex; align-items: center; gap: 8px; background: rgba(0, 0, 0, 0.5); border: 1px solid var(--line); color: #fff; font: 500 9px "Inter", sans-serif; letter-spacing: 0.26em; padding: 9px 12px; cursor: pointer; backdrop-filter: blur(6px); }
 #controls button:hover, dialog button:hover { border-color: rgba(255, 255, 255, 0.5); }
+#controls button.on { border-color: #fff; background: rgba(255, 255, 255, 0.14); }
 #controls small { font-size: 9px; color: var(--dim); letter-spacing: 0.08em; margin-top: 4px; }
 #aiDot { width: 6px; height: 6px; border-radius: 50%; background: #555; }
 #aiDot.connected { background: #fff; box-shadow: 0 0 8px #fff; }
