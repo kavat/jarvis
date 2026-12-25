@@ -111,5 +111,5 @@ test("compose: nginx non manda X-Forwarded-For a Home Assistant e viene ricarica
   const blocco = n.slice(n.indexOf("listen 8443"), n.indexOf("listen 3943"));
   assert.match(blocco, /proxy_set_header X-Forwarded-For "";/);
   assert.doesNotMatch(blocco, /\$proxy_add_x_forwarded_for/);
-  assert.match(readFileSync(join(dir, "install.sh"), "utf8"), /nginx -s reload/);
+  assert.match(readFileSync(join(dir, "install.sh"), "utf8"), /force-recreate --no-deps nginx/);
 });
