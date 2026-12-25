@@ -80,3 +80,9 @@ test("opzioni: senza Home Assistant, con Ollama, errori", opt, () => {
   assert.notEqual(prova("debian12", "--boh").status, 0);
   assert.notEqual(prova("arch").status, 0);
 });
+
+test("compose: l'IP fisso di nginx non può essere preso dagli altri contenitori (ip_range separato)", () => {
+  const y = readFileSync(new URL("../deploy/compose/docker-compose.yml", import.meta.url), "utf8");
+  assert.match(y, /ipv4_address: 172\.28\.0\.2/);
+  assert.match(y, /ip_range: 172\.28\.0\.128\/25/);
+});

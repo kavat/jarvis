@@ -103,3 +103,5 @@ networks:
     ipam:
       config:
         - subnet: 172.28.0.0/24
+          ip_range: 172.28.0.128/25   # gli indirizzi automatici partono da .128: così .2 resta libero per nginx
+          gateway: 172.28.0.1
