@@ -105,3 +105,11 @@ test("compose: update.sh rilancia install.sh con le scelte salvate; install.sh r
   assert.match(inst, /172\.28\.0\.128\/25/);        // ricrea la rete vecchia
   assert.match(inst, /HA_RIAVVIO/);
 });
+
+test("compose: nginx non manda X-Forwarded-For a Home Assistant e viene ricaricato dopo l'avvio", () => {
+  const n = readFileSync(join(dir, "nginx.conf"), "utf8");
+  const blocco = n.slice(n.indexOf("listen 8443"), n.indexOf("listen 3943"));
+  assert.match(blocco, /proxy_set_header X-Forwarded-For "";/);
+  assert.doesNotMatch(blocco, /\$proxy_add_x_forwarded_for/);
+  assert.match(readFileSync(join(dir, "install.sh"), "utf8"), /nginx -s reload/);
+});

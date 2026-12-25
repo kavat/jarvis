@@ -191,6 +191,8 @@ fi
 esegui $DCF build
 esegui $DCF pull --ignore-buildable
 esegui $DCF up -d
+# nginx.conf è un file montato: un «up -d» non lo rilegge, quindi lo ricarico (senza interrompere nessuno).
+[ "$PROVA" = 1 ] || $DCF exec -T nginx nginx -s reload >/dev/null 2>&1 || $DCF restart nginx || true
 [ "${HA_RIAVVIO:-0}" != 1 ] || { $DCF restart homeassistant || true; ok "Home Assistant riavviato con la configurazione nuova"; }
 if [ "$OLLAMA" = 1 ]; then
   dice "     Modello locale $MODELLO"
