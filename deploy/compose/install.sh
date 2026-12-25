@@ -212,13 +212,34 @@ if [ "$HA" = 1 ]; then
   HA_PRONTO=0
   if [ "$PROVA" = 1 ]; then printf '  [prova] attenderei Home Assistant (fino a 5 minuti)\n'; HA_PRONTO=1
   else
-    for _ in $(seq 1 150); do
-      if curl -ks -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/onboarding 2>/dev/null | grep -qE '^(200|404)$'; then HA_PRONTO=1; break; fi
+    printf '  Attendo Home Assistant (al primo avvio o dopo un riavvio può servire qualche minuto; un punto ogni 10 secondi)\n  '
+    for i in $(seq 1 150); do
+      # Controllo diretto, senza passare da nginx: basta che Home Assistant risponda (qualsiasi codice sotto 500).
+      if $DCF exec -T jarvis node -e "fetch('http://homeassistant:8123/api/onboarding').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then HA_PRONTO=1; break; fi
+      [ $((i % 5)) -ne 0 ] || printf '.'
       sleep 2
     done
+    printf '\n'
+  fi
+  if [ "$HA_PRONTO" = 1 ] && [ "$PROVA" != 1 ]; then
+    # Verifica come la fa il browser (passando da nginx). Se risponde 400 Home Assistant non ha letto la regola sul proxy:
+    # lo riavvio da solo (rilegge configuration.yaml) e ricontrollo.
+    codice_ha() { curl -ks -o /dev/null -m 8 -w '%{http_code}' https://127.0.0.1:8443/api/onboarding 2>/dev/null; }
+    CH="$(codice_ha)"
+    if [ "$CH" = 400 ]; then
+      avviso "Home Assistant risponde 400 dietro nginx: lo riavvio per fargli rileggere la configurazione."
+      $DCF restart homeassistant || true
+      for _ in $(seq 1 60); do sleep 3; CH="$(codice_ha)"; [ "$CH" != 400 ] && [ "$CH" != 000 ] && [ "$CH" != 502 ] && break; done
+    fi
+    case "$CH" in
+      2??|3??|404) ok "Home Assistant raggiungibile da nginx (HTTP $CH)" ;;
+      *) avviso "Home Assistant dietro nginx risponde ancora HTTP $CH. Righe utili:"
+         $DCF logs --tail 8 homeassistant 2>&1 | sed 's/^/     /' || true ;;
+    esac
   fi
   if [ "$HA_PRONTO" != 1 ]; then
-    avviso "Home Assistant non è ancora pronto (il primo avvio può durare qualche minuto): rilancia lo script tra poco."
+    avviso "Home Assistant non è ancora pronto: rilancia  sudo $QUI/update.sh  tra poco. Ultime righe del suo registro:"
+    $DCF logs --tail 15 homeassistant 2>&1 | sed 's/^/     /' || true
   elif [ "$PROVA" = 1 ]; then
     printf '  [prova] node deploy/ha-link.mjs dentro il contenitore jarvis (crea utente, accesso senza password da casa)\n'; HA_FATTO=1
   else
