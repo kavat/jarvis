@@ -130,7 +130,7 @@ Se scegli **Ollama** come cervello e non usi voci a pagamento, le domande restan
 | `window.js` | Le finestre olografiche che si trascinano | Browser |
 | `testo.js` | Funzioni pure sul testo: `stripThinkTags`, `extractSpeakableSentences`, `isGreetingOnly` | Browser |
 | `interfaccia.js` | Disegno **sicuro** (senza `innerHTML`) di agenda e lista modelli | Browser |
-| `youtube.js` | Lettore YouTube in **una sola** finestra olografica (IFrame Player API), passa al risultato successivo se un video non è incorporabile | Browser |
+| `youtube.js` | Lettore YouTube in **una sola** finestra olografica (IFrame Player API), passa al risultato successivo se un video non è incorporabile; **a fine video la finestra si chiude da sola e non parte nient'altro** | Browser |
 | `telefono.js` | Finestra della chiamata, cronometro, TERMINA; durante la chiamata Jarvis non esegue comandi | Browser |
 | `comanditelefono.js` | Capisce «chiama *contatto*» e le risposte sì/no/scelta | Browser |
 | `comanditv.js` | «Modalità televisione»: con la TV accesa Jarvis risponde solo se nella frase c'è il suo nome. Si accende con «Jarvis, modalità televisione» o col pulsante **TV**, si spegne con «Jarvis, disattiva la modalità televisione» o col pulsante; la scelta resta anche dopo aver ricaricato la pagina | Browser |

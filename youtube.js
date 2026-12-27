@@ -5,6 +5,7 @@
 //  - c'è UNA sola finestra video: una nuova richiesta riusa la stessa finestra;
 //  - il video si cerca sul server (/api/youtube/search) che restituisce più candidati;
 //    se il primo non si può incorporare (alcuni video lo vietano), si passa al successivo;
+//  - a fine video non parte nient'altro e la finestra si chiude da sola;
 //  - mentre Jarvis parla il volume si abbassa, poi torna com'era;
 //  - il browser può bloccare l'audio finché non c'è un gesto: in quel caso il video parte
 //    senza audio e si attiva con il primo clic o tasto.
@@ -152,6 +153,13 @@ export class YouTubePlayer {
 
   suCambioStato(codice) {
     this.stato = codice;
+    // Fine del video: niente riproduzione automatica di altri video (si riproduce sempre UN solo video,
+    // mai una playlist) e la finestra si chiude da sola.
+    if (codice === 0) {
+      clearTimeout(this.timerAutoplay);
+      setTimeout(() => this.chiudi(), 0);
+      return;
+    }
     if (codice === 1) {
       clearTimeout(this.timerAutoplay);
       const titolo = this.player?.getVideoData?.().title;

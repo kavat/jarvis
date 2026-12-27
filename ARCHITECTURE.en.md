@@ -130,7 +130,7 @@ If you choose **Ollama** as the brain and do not use paid voices, your questions
 | `window.js` | The draggable holographic windows | Browser |
 | `testo.js` | Pure functions on text: `stripThinkTags`, `extractSpeakableSentences`, `isGreetingOnly` | Browser |
 | `interfaccia.js` | **Safe** drawing (no `innerHTML`) of the calendar and the model list | Browser |
-| `youtube.js` | YouTube player in **one single** holographic window (IFrame Player API), moves to the next result if a video cannot be embedded | Browser |
+| `youtube.js` | YouTube player in **one single** holographic window (IFrame Player API), moves to the next result if a video cannot be embedded; **when the video ends the window closes by itself and nothing else starts** | Browser |
 | `telefono.js` | Call window, timer, END; during a call Jarvis does not run commands | Browser |
 | `comanditelefono.js` | Understands «call *contact*» and yes/no/choice answers | Browser |
 | `comanditv.js` | «TV mode»: with the TV on, Jarvis answers only if its name is in the sentence. Turn on with «Jarvis, modalità televisione» or the **TV** button, off with «Jarvis, disattiva la modalità televisione» or the button; the choice survives a page reload | Browser |
