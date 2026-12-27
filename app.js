@@ -1,8 +1,8 @@
 // ============================================================================
-// app.js — Controllore principale dell'interfaccia J.A.R.V.I.S. / Sauron
+// app.js — Controllore principale dell'interfaccia J.A.R.V.I.S.
 // ============================================================================
 
-// Importa la scena 3D (orb neurale di J.A.R.V.I.S. e Occhio di Sauron)
+// Importa la scena 3D (orb neurale di J.A.R.V.I.S.)
 import { JarvisScene } from "./scene.js";
 // Importa il motore di ascolto (Ears), la sintesi vocale (Mouth), gli effetti sonori (sfx) e l'AudioContext
 import { Ears, Mouth, sfx, audioCtx } from "./audio.js";
@@ -37,7 +37,7 @@ let state = {
     city: "",             // Città di riferimento (opzionale)
   },
   briefing: { today: [] }, // Elenco degli impegni odierni mostrati nella timeline
-  setup: {},             // Stato della configurazione (cervello AI, voce, calendario, tema)
+  setup: {},             // Stato della configurazione (cervello AI, voce, calendario)
 };
 
 // Variabili di stato operative per il ciclo di ascolto, pensiero e parola
@@ -230,28 +230,7 @@ function startClock() {
 }
 
 // ============================================================================
-// 2. GESTIONE TEMA VISIVO (J.A.R.V.I.S. / SAURON)
-// ============================================================================
-
-/**
- * Applica il tema grafico scelto ("jarvis" o "sauron") a CSS, localStorage,
- * motore audio e scena WebGL 3D.
- * @param {string} theme - Nome del tema ("jarvis" oppure "sauron")
- */
-function applyTheme(theme) {
-  const next = theme === "sauron" ? "sauron" : "jarvis";
-  document.body.dataset.theme = next;
-  localStorage.setItem("jarvis_theme", next);
-  window.__jarvisTheme = () => next;
-
-  const radio = document.querySelector(`#setupForm input[name="theme"][value="${next}"]`);
-  if (radio) radio.checked = true;
-
-  scene?.setTheme?.(next);
-}
-
-// ============================================================================
-// 3. SCENA 3D (#gl), FINESTRE OLOGRAFICHE E TRACCIAMENTO MANI
+// 2. SCENA 3D (#gl), FINESTRE OLOGRAFICHE E TRACCIAMENTO MANI
 // ============================================================================
 
 /**
@@ -367,7 +346,7 @@ function startSynapseCounter() {
 }
 
 // ============================================================================
-// 4. SINTESI VOCALE PER TOKEN (Mouth) E RICONOSCIMENTO VOCALE (Ears)
+// 3. SINTESI VOCALE PER TOKEN (Mouth) E RICONOSCIMENTO VOCALE (Ears)
 // ============================================================================
 
 const mouth = new Mouth({
@@ -502,7 +481,7 @@ const ears = new Ears({
 });
 
 // ============================================================================
-// 5. MONITORAGGIO RETE INTERNET (AVVIO + OGNI 60s) E FALLBACK OLLAMA
+// 4. MONITORAGGIO RETE INTERNET (AVVIO + OGNI 60s) E FALLBACK OLLAMA
 // ============================================================================
 
 /**
@@ -639,7 +618,7 @@ function startInternetMonitor() {
 }
 
 // ============================================================================
-// 6. BADGE CERVELLO (#brainChip) E MODALE DI CONFIGURAZIONE (#setup)
+// 5. BADGE CERVELLO (#brainChip) E MODALE DI CONFIGURAZIONE (#setup)
 // ============================================================================
 
 /**
@@ -780,7 +759,7 @@ function closeSetup() {
 }
 
 // ============================================================================
-// 7. AGENDA GIORNALIERA (#agenda)
+// 6. AGENDA GIORNALIERA (#agenda)
 // ============================================================================
 
 /**
@@ -791,7 +770,7 @@ function renderAgenda() {
 }
 
 // ============================================================================
-// 8. STREAMING SSE PER TOKEN (/api/chat/stream) E VOCE IMMEDIATA
+// 7. STREAMING SSE PER TOKEN (/api/chat/stream) E VOCE IMMEDIATA
 // ============================================================================
 
 /**
@@ -963,7 +942,7 @@ async function streamChatAndSpeak(userMessage) {
 }
 
 // ============================================================================
-// 9. WAKE WORD, SALUTI IMMEDIATI E COMANDI VOCALI / TESTUALI LOCALI
+// 8. WAKE WORD, SALUTI IMMEDIATI E COMANDI VOCALI / TESTUALI LOCALI
 // ============================================================================
 
 // Accetta sia la forma breve ("crea finestra pippo") sia quella naturale
@@ -977,8 +956,6 @@ const SHRINK_WIN_CMD = /^(?:rimpicciolisci|restringi|riduci)\s+(?:la\s+)?(?:fine
 const CLOSE_ACTIVE_WIN_CMD = /^(?:chiudi)\s+(?:la\s+)?(?:finestra|scheda|pannello)(?:\s+attiva)?$/i;
 const HAND_ON_CMD = /^(?:attiva|accendi)\s+(?:le\s+)?(?:mani|webcam|telecamera|hand\s*tracking)$/i;
 const HAND_OFF_CMD = /^(?:disattiva|spegni)\s+(?:le\s+)?(?:mani|webcam|telecamera|hand\s*tracking)$/i;
-const THEME_SAURON_CMD = /(?:modalit[àa]|tema|passa\s+a|attiva)\s+sauron/i;
-const THEME_JARVIS_CMD = /(?:modalit[àa]|tema|passa\s+a|attiva)\s+jarvis/i;
 const SLEEP_CMD = /^(?:riposa|vai\s+in\s+standby|buonanotte|stop\s+ascolto)$/i;
 
 /**
@@ -1408,16 +1385,6 @@ async function handleIntent(text, { daVoce = false } = {}) {
     return speak(`Tracciamento mani disattivato, ${state.settings.addressAs}.`);
   }
 
-  if (THEME_SAURON_CMD.test(cleanCmd)) {
-    applyTheme("sauron");
-    return speak("Protocollo Sauron attivato.");
-  }
-
-  if (THEME_JARVIS_CMD.test(cleanCmd)) {
-    applyTheme("jarvis");
-    return speak(`Interfaccia J.A.R.V.I.S. ripristinata, ${state.settings.addressAs}.`);
-  }
-
   if (SLEEP_CMD.test(cleanCmd)) {
     awake = false;
     sleeping = true;
@@ -1436,7 +1403,7 @@ async function handleIntent(text, { daVoce = false } = {}) {
 }
 
 // ============================================================================
-// 10. COLLEGAMENTO PULSANTI UI E SCORCIATOIE DA TASTIERA
+// 9. COLLEGAMENTO PULSANTI UI E SCORCIATOIE DA TASTIERA
 // ============================================================================
 
 /**
@@ -1490,11 +1457,6 @@ function bindUI() {
     r.addEventListener("change", syncSetupBoxes);
   });
 
-  // Applica subito l'anteprima del tema quando si clicca su J.A.R.V.I.S. o Sauron nel form
-  document.querySelectorAll('#setupForm input[name="theme"]').forEach((r) => {
-    r.addEventListener("change", () => applyTheme(r.value));
-  });
-
   // Pulsante SCOLLEGA calendario: l'unico modo per togliere il link (un campo vuoto non lo cancella)
   $("calendarUnlink")?.addEventListener("click", () => {
     calendarUnlink = true;
@@ -1527,13 +1489,11 @@ function bindUI() {
 
     const brain = document.querySelector('#setupForm input[name="brain"]:checked')?.value || "free";
     const voice = document.querySelector('#setupForm input[name="voice"]:checked')?.value || "free";
-    const theme = document.querySelector('#setupForm input[name="theme"]:checked')?.value || "jarvis";
 
     const calendarUrl = $("calendarUrl")?.value.trim() || "";
     const payload = {
       brain,
       voiceEngine: voice,
-      theme,
       freeKey: $("freeKey")?.value.trim() || "",
       openaiKey: $("openaiKey")?.value.trim() || "",
       ollamaModel: $("ollamaModel")?.value || "",
@@ -1563,7 +1523,6 @@ function bindUI() {
         state.briefing.today = saved.briefing.today;
         renderAgenda();
       }
-      applyTheme(theme);
       refreshSetupBadge();
       closeSetup();
       speak(`Configurazione aggiornata, ${state.settings.addressAs}.`);
@@ -1676,7 +1635,7 @@ function bindUI() {
 }
 
 // ============================================================================
-// 11. SEQUENZA DI AVVIO (BOOT)
+// 10. SEQUENZA DI AVVIO (BOOT)
 // ============================================================================
 
 /**
@@ -1737,7 +1696,6 @@ function avviaControlloInattivita() {
 async function boot() {
   startClock();
   startSynapseCounter();
-  applyTheme(localStorage.getItem("jarvis_theme") || "jarvis");
   bindUI();
   ensureControlsAccessible();
   startInternetMonitor();
@@ -1756,7 +1714,6 @@ async function boot() {
 
   try {
     state = await api("/api/bootstrap");
-    applyTheme(localStorage.getItem("jarvis_theme") || state.setup?.theme || "jarvis");
     refreshSetupBadge();
     await windows.restore({ silent: true });
     if (!brainReady()) openSetup();

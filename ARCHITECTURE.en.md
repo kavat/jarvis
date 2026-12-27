@@ -122,10 +122,10 @@ If you choose **Ollama** as the brain and do not use paid voices, your questions
 | `setup.mjs` | Installation: dependencies and Python environment (`npm run setup`) | Node |
 | `voice_service.py` | Voice (`edge-tts`) and transcription (Whisper, optional) | Python |
 | `index.html` | The skeleton of the page: all the panels and the configuration form | Browser |
-| `styles.css` | The look, including the two themes | Browser |
+| `styles.css` | The look | Browser |
 | `app.js` | **The conductor** of the frontend | Browser |
 | `audio.js` | Ears (`Ears`), mouth (`Mouth`), sound effects (`sfx`) | Browser |
-| `scene.js` | The 3D graphics (Jarvis's orb and the Eye of Sauron) | Browser |
+| `scene.js` | The 3D graphics (Jarvis's orb) | Browser |
 | `hand.js` | Hand recognition with the webcam | Browser |
 | `window.js` | The draggable holographic windows | Browser |
 | `testo.js` | Pure functions on text: `stripThinkTags`, `extractSpeakableSentences`, `isGreetingOnly` | Browser |
@@ -227,7 +227,7 @@ Example: you say **«Jarvis, put dentist tomorrow at 10»**.
 
 1. The browser opens `index.html`, which loads `app.js` as a module.
 2. `app.js` immediately creates: the 3D scene, the window manager, hand tracking, the mouth and the ears.
-3. At the end of the file `boot()` runs: it starts the clock, applies the theme, checks the Internet every 60 seconds, restores the windows, **preloads hand recognition (and turns on the webcam)**, and asks the server for the initial state (`/api/bootstrap`).
+3. At the end of the file `boot()` runs: it starts the clock, checks the Internet every 60 seconds, restores the windows, **preloads hand recognition (and turns on the webcam)**, and asks the server for the initial state (`/api/bootstrap`).
 4. If no brain is configured, the **Configure** window opens by itself.
 5. There is no start screen any more: `avviaAscolto()` turns the microphone on when the page opens (Chrome asks for permission the first time) and audio unlocks at the first gesture of any kind (click, key, touch), or immediately if the site is allowed to play audio.
 
@@ -278,7 +278,7 @@ Consequence: while Jarvis thinks or speaks, **you cannot interrupt it by voice**
     ├─ 3. close window(s)               → closes
     ├─ 4. open/create a window          → creates and turns on the hands
     ├─ 5. hands on/off                  → webcam
-    ├─ 6. Sauron / Jarvis theme         → changes theme
+    ├─ 6. rest / standby                → puts it in standby
     ├─ 7. rest / standby                → puts in standby
     └─ 8. none of the above             → if not busy, goes to the AI (streamChatAndSpeak)
 ```
@@ -296,7 +296,6 @@ The expressions are written in `app.js` as "regex" (text patterns). Almost all m
 | «ingrandisci» / «rimpicciolisci la finestra» | Changes the size by a quarter |
 | «attiva / accendi le mani» (also «webcam», «telecamera») | Starts hand tracking |
 | «disattiva / spegni le mani» | Stops it |
-| «modalità / tema / passa a / attiva Sauron» or «…Jarvis» | Changes theme (here it is enough that the sentence **contains** the expression) |
 | «riproduci *title*» / «riproduci *title* di *artist*» (also «fai partire», «suona», «fammi sentire», «metti la canzone») | Searches YouTube and plays the best match in the video window (always the same one). If a video cannot be embedded it moves to the next |
 | «pausa», «riprendi», «alza / abbassa il volume», «prossimo», «chiudi il video» | Control the open video. While a video plays you can say them without «Jarvis»; any other request needs «Jarvis …» (the microphone also hears the music) |
 | «riposa», «vai in standby», «buonanotte», «stop ascolto» | Standby |
@@ -308,11 +307,10 @@ The expressions are written in `app.js` as "regex" (text patterns). Almost all m
 1. `say(sentence)` cleans the text (removes `*`, `#`, etc.), puts it in a **queue** and **immediately asks the server for the audio** (so the next sentences are already ready).
 2. `next()` takes the sentence at the head of the queue, waits for the audio and plays it with **Web Audio** (volume ×2 plus a compressor that evens out the levels).
 3. If `/api/tts` fails, for **that sentence** it uses the browser's voice (`speechSynthesis`).
-4. With the **Sauron theme** the sound is slowed (×0.82) and passes through filters, saturation and reverb to become dark.
-5. While it speaks, an analyser measures the volume and passes it to the 3D scene: the orb "pulses" with the voice.
-6. The queue has an `open` switch: during streaming it stays `true` (so Jarvis knows **more sentences will arrive**). At the end it must be set back to `false` followed by `next()`, otherwise it stays stuck on "PARLA".
+4. While it speaks, an analyser measures the volume and passes it to the 3D scene: the orb "pulses" with the voice.
+5. The queue has an `open` switch: during streaming it stays `true` (so Jarvis knows **more sentences will arrive**). At the end it must be set back to `false` followed by `next()`, otherwise it stays stuck on "PARLA".
 
-The in-memory cache uses `theme|text` as key.
+The in-memory cache uses the sentence text as key.
 
 ### 6.8 Streaming the answer (`streamChatAndSpeak`)
 
@@ -337,13 +335,11 @@ If something goes wrong, a technical message is currently **read aloud** (see §
 
 ### 6.10 The 3D scene (`scene.js`)
 
-It draws with **three.js** and a "glow" effect: an orb of connected points (Jarvis theme) or a fiery Eye (Sauron theme). The page tells it what is happening (listening, thinking, voice, microphone level) and it reacts. The only calls `app.js` uses are: `setTheme`, `setMode`, `wake`, `setLevel`, `setMic`, `setSpeaking`, `burstSynapses`.
+It draws with **three.js** and a "glow" effect: an orb of connected points. The page tells it what is happening (listening, thinking, voice, microphone level) and it reacts. The only calls `app.js` uses are: `setMode`, `wake`, `setLevel`, `setMic`, `setSpeaking`, `burstSynapses`.
 
-### 6.11 The themes
+### 6.11 The look
 
-- **Jarvis** (blue) and **Sauron** (orange). They change graphics, scene, window look and **voice** (with Sauron the free voice is deeper and slower, with effects).
-- They are changed from the Configure window or by voice.
-- The choice is saved **only in the browser** (`localStorage`, key `jarvis_theme`), not on the server.
+There is **one single look**: holographic blue (orb, windows, panels). There are no alternative themes or commands to change it; the colours live in `styles.css` and in the small styles of `window.js` and `hand.js`.
 
 ### 6.12 The keys
 
@@ -511,10 +507,9 @@ It is **re-read at every answer**: manual edits count immediately, and the conte
 
 ### 7.9 The output voice: who speaks?
 
-`tts(text, quality, theme)` chooses the engine like this:
+`tts(text, quality)` chooses the engine like this:
 
 ```
- Sauron theme (and engine ≠ VoiceStudio) ─► free voice with the Sauron profile
  engine = VoiceStudio                    ─► VoiceStudio ─► (if it fails) ElevenLabs ─► free voice
  ElevenLabs key present                  ─► ElevenLabs ─► (if it fails) free voice
  otherwise                               ─► free voice (edge-tts via Python)
@@ -531,7 +526,7 @@ Every 60 seconds (the server by itself, and the page by asking) it tries to cont
 
 ### 7.11 Configuration (`/api/setup`)
 
-The "Attiviamo J.A.R.V.I.S." (Let's activate J.A.R.V.I.S.) form in `index.html` has four steps: brain, voice, calendar, theme. The server checks (where possible) that FreeLLMAPI, the OpenAI/ElevenLabs key, Ollama, VoiceStudio and the calendar link really work, and answers with any errors in Italian. Keys are entered **in the page**, never in chat, and are written to `data/secrets.json` (permissions restricted to the user). Rules: values are **verified first and saved after**; an empty calendar field does **not** unlink the calendar (the **SCOLLEGA** button is needed, which sends `calendarUnlink`); addresses must be `http`/`https`.
+The "Attiviamo J.A.R.V.I.S." (Let's activate J.A.R.V.I.S.) form in `index.html` has three steps: brain, voice, calendar (plus the box with links to the services' panels). The server checks (where possible) that FreeLLMAPI, the OpenAI/ElevenLabs key, Ollama, VoiceStudio and the calendar link really work, and answers with any errors in Italian. Keys are entered **in the page**, never in chat, and are written to `data/secrets.json` (permissions restricted to the user). Rules: values are **verified first and saved after**; an empty calendar field does **not** unlink the calendar (the **SCOLLEGA** button is needed, which sends `calendarUnlink`); addresses must be `http`/`https`.
 
 ### 7.12 The files the server shows to the browser
 
@@ -572,7 +567,6 @@ Whisper discards the "invented sentences" that appear with noise and silence (su
 
 | Key | Content |
 |---|---|
-| `jarvis_theme` | The chosen theme |
 | `jarvis_holo_windows_v1` | Backup copy of the windows |
 
 ### The most useful settings (`data/jarvis.json` → `settings`)
@@ -613,7 +607,6 @@ Environment variables take precedence over the values in `secrets.json`. They ar
 | `HA_URL`, `HA_CLIENT_ID`, `HA_REFRESH_TOKEN` (or `HA_TOKEN`), `HA_ALEXA_ENTITY` | Home Assistant for Alexa (in `data/secrets.json`; written by `deploy/ha-link.mjs`) | — |
 | `VOICESTUDIO_URL`, `VOICESTUDIO_MODEL`, `VOICESTUDIO_VOICE` | VoiceStudio | `localhost:3900`, `omnivoice`, `default` |
 | `JARVIS_VOICE_PORT` | Python service port | `8765` |
-| `SAURON_TTS_VOICE`, `SAURON_TTS_RATE`, `SAURON_TTS_PITCH` | Sauron theme voice | `it-IT-DiegoNeural`, `-14%`, `-18Hz` |
 | `WHISPER_MODEL` | Whisper size | `base` |
 | `CALENDAR_ICS_URL` | Calendar link | — |
 
@@ -638,7 +631,7 @@ Whoever edits the code must respect them. Each has a reason.
 3. **One speech recognition at a time.** *Why:* two engines together produce double answers.
 4. **Voice queue.** In the `finally` of `streamChatAndSpeak`: `mouth.open = false` and then `mouth.next()`. *Why:* otherwise it stays stuck on "PARLA".
 5. **`<think>` tags.** They are removed both on the server (`createThinkStripper`) and in the browser (`stripThinkTags`). If you change one, check the other.
-6. **Audio cache.** Every parameter that changes the voice must enter the cache key, on the server (`tts()`) and in the browser (`Mouth.fetchAudio`, which today uses only `theme|text`). *Why:* otherwise old voices are heard again.
+6. **Audio cache.** Every parameter that changes the voice must enter the cache key, on the server (`tts()`) and in the browser (`Mouth.fetchAudio`, which today uses only the text). *Why:* otherwise old voices are heard again.
 7. **"Speakable" answers.** Short sentences, no markdown, no emoji. If you change `instructions()` keep these constraints.
 8. **Three brains, one behaviour.** Every change to tools or flow must be tested on FreeLLMAPI, Ollama and OpenAI. The automatic switch to Ollama without Internet **must not write** to the configuration.
 9. **Frontend file names.** A new browser `.js` file goes in the main folder with a name of **lowercase letters only** (no hyphens or digits), otherwise the server does not show it. `.mjs` are never served.

@@ -7,40 +7,6 @@ const master = audioCtx.createGain();
 master.gain.value = 1;
 master.connect(audioCtx.destination);
 
-// Legge il tema attivo ("jarvis" o "sauron") se esposto da app.js
-const currentTheme = () =>
-  typeof window !== "undefined" && window.__jarvisTheme ? window.__jarvisTheme() : "jarvis";
-
-// Crea una curva di saturazione per rendere la voce più cupa/rauca in modalità Sauron
-function makeSaturationCurve(amount = 28) {
-  const n = 256;
-  const curve = new Float32Array(n);
-  const k = typeof amount === "number" ? amount : 28;
-  for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
-    curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
-  }
-  return curve;
-}
-
-// Genera un impulso di riverbero scuro per la modalità Sauron
-function createDarkReverbBuffer(ctx, duration = 0.65, decay = 3.2) {
-  const rate = ctx.sampleRate;
-  const length = Math.max(1, Math.floor(rate * duration));
-  const impulse = ctx.createBuffer(2, length, rate);
-  for (let ch = 0; ch < 2; ch++) {
-    const data = impulse.getChannelData(ch);
-    let lp = 0;
-    for (let i = 0; i < length; i++) {
-      const env = Math.pow(1 - i / length, decay);
-      const white = Math.random() * 2 - 1;
-      lp = lp * 0.78 + white * 0.22;
-      data[i] = lp * env * 0.55;
-    }
-  }
-  return impulse;
-}
-
 // ============================================================================
 // Mouth: gestisce la coda vocale, il TTS neurale (/api/tts) e il fallback browser
 // ============================================================================
@@ -77,7 +43,6 @@ export class Mouth {
 
     this.samples = new Float32Array(this.analyser.fftSize);
     this.fakeLevel = 0;
-    this.reverbImpulse = createDarkReverbBuffer(audioCtx);
     this.meter();
   }
 
@@ -107,25 +72,23 @@ export class Mouth {
     this.onIdle?.();
   }
 
-  // Recupera o genera l'audio di una frase (con cache in memoria per tema + testo)
+  // Recupera o genera l'audio di una frase (con cache in memoria per testo)
   fetchAudio(text, quality = "fast") {
     this.cache ??= new Map();
-    const theme = currentTheme();
-    const key = `${theme}|${text}`;
-    if (this.cache.has(key)) return this.cache.get(key);
-    const p = this.rawAudio(text, quality, theme);
-    this.cache.set(key, p);
-    p.then((b) => b || this.cache.delete(key));
+    if (this.cache.has(text)) return this.cache.get(text);
+    const p = this.rawAudio(text, quality);
+    this.cache.set(text, p);
+    p.then((b) => b || this.cache.delete(text));
     return p;
   }
 
   // Chiama /api/tts e decodifica il buffer audio; in caso di errore restituisce null per usare il browser
-  rawAudio(text, quality, theme = currentTheme()) {
+  rawAudio(text, quality) {
     const chiama = () =>
       fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, quality, theme }),
+        body: JSON.stringify({ text, quality }),
         signal: AbortSignal.timeout(30000), // se il server non risponde, si passa alla voce del browser
       }).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`TTS ${r.status}`))));
     // Il servizio gratuito ogni tanto inciampa: un secondo tentativo evita di cambiare voce a metà discorso.
@@ -180,43 +143,8 @@ export class Mouth {
     if (buffer) {
       const src = audioCtx.createBufferSource();
       src.buffer = buffer;
-      const isSauron = currentTheme() === "sauron";
-      let dur = buffer.duration;
-
-      if (isSauron) {
-        const rate = 0.82;
-        src.playbackRate.value = rate;
-        dur = buffer.duration / rate;
-
-        const lowShelf = audioCtx.createBiquadFilter();
-        lowShelf.type = "lowshelf";
-        lowShelf.frequency.value = 190;
-        lowShelf.gain.value = 9;
-
-        const lowPass = audioCtx.createBiquadFilter();
-        lowPass.type = "lowpass";
-        lowPass.frequency.value = 1450;
-        lowPass.Q.value = 1.1;
-
-        const shaper = audioCtx.createWaveShaper();
-        shaper.curve = makeSaturationCurve(32);
-        shaper.oversample = "2x";
-
-        const dryGain = audioCtx.createGain();
-        dryGain.gain.value = 0.92;
-
-        const convolver = audioCtx.createConvolver();
-        convolver.buffer = this.reverbImpulse;
-
-        const wetGain = audioCtx.createGain();
-        wetGain.gain.value = 0.24;
-
-        src.connect(lowShelf).connect(lowPass).connect(shaper);
-        shaper.connect(dryGain).connect(this.gain);
-        shaper.connect(convolver).connect(wetGain).connect(this.gain);
-      } else {
-        src.connect(this.gain);
-      }
+      const dur = buffer.duration;
+      src.connect(this.gain);
 
       item.src = src;
       this.onSentence?.(item.text, dur, item.meta);
@@ -262,9 +190,8 @@ export class Mouth {
     const u = new SpeechSynthesisUtterance(item.text);
     u.lang = "it-IT";
     u.volume = 1.0;
-    const isSauron = currentTheme() === "sauron";
-    u.rate = isSauron ? 0.82 : Number(this.voiceCfg?.rate) || 1.02;
-    u.pitch = isSauron ? 0.55 : Number(this.voiceCfg?.pitch) || 1.0;
+    u.rate = Number(this.voiceCfg?.rate) || 1.02;
+    u.pitch = Number(this.voiceCfg?.pitch) || 1.0;
 
     const voices = speechSynthesis.getVoices();
     if (this.voiceCfg?.name) {

@@ -38,10 +38,6 @@ function injectHandStyles() {
       transition: width 0.12s ease, height 0.12s ease, margin 0.12s ease, border-color 0.12s ease, background 0.12s ease;
       opacity: 0;
     }
-    body[data-theme="sauron"] #handCursor {
-      border-color: #ff6a1a;
-      box-shadow: 0 0 18px rgba(255, 90, 20, 0.65), inset 0 0 10px rgba(255, 90, 20, 0.3);
-    }
     #handCursor.visible {
       opacity: 1;
     }
@@ -52,9 +48,6 @@ function injectHandStyles() {
       margin: -11px 0 0 -11px;
       background: rgba(92, 225, 255, 0.28);
       border-width: 3px;
-    }
-    body[data-theme="sauron"] #handCursor.pinch {
-      background: rgba(255, 106, 26, 0.32);
     }
     #handCursor::after {
       content: "";
@@ -82,9 +75,6 @@ function injectHandStyles() {
       transition: opacity 0.25s ease, transform 0.25s ease;
       pointer-events: none;
       z-index: 9998;
-    }
-    body[data-theme="sauron"] #handCamPreview {
-      border-color: rgba(255, 106, 26, 0.45);
     }
     #handCamPreview.active {
       opacity: 0.88;

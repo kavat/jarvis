@@ -47,29 +47,14 @@ function injectWindowStyles() {
       transition: box-shadow 0.16s ease, border-color 0.16s ease;
       will-change: transform, width, height;
     }
-    body[data-theme="sauron"] .holo-win {
-      background: rgba(24, 9, 5, 0.82);
-      border-color: rgba(255, 106, 26, 0.42);
-      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65), inset 0 0 24px rgba(255, 80, 15, 0.12);
-      color: #ffece3;
-    }
     .holo-win.hand-hover {
       border-color: rgba(92, 225, 255, 0.85);
       box-shadow: 0 0 28px rgba(92, 225, 255, 0.34), inset 0 0 24px rgba(92, 225, 255, 0.16);
-    }
-    body[data-theme="sauron"] .holo-win.hand-hover {
-      border-color: rgba(255, 130, 40, 0.9);
-      box-shadow: 0 0 28px rgba(255, 95, 20, 0.4), inset 0 0 24px rgba(255, 95, 20, 0.2);
     }
     .holo-win.grabbed,
     .holo-win.resizing {
       border-color: #ffffff;
       box-shadow: 0 24px 60px rgba(92, 225, 255, 0.42);
-    }
-    body[data-theme="sauron"] .holo-win.grabbed,
-    body[data-theme="sauron"] .holo-win.resizing {
-      border-color: #ffb36b;
-      box-shadow: 0 24px 60px rgba(255, 90, 20, 0.48);
     }
     .holo-win.grabbed {
       cursor: grabbing;
@@ -85,9 +70,6 @@ function injectWindowStyles() {
       padding: 11px 14px;
       border-bottom: 1px solid rgba(92, 225, 255, 0.2);
       cursor: grab;
-    }
-    body[data-theme="sauron"] .holo-win-head {
-      border-bottom-color: rgba(255, 106, 26, 0.24);
     }
     .holo-win-tag {
       font-size: 10px;
@@ -124,19 +106,10 @@ function injectWindowStyles() {
       flex: 0 0 auto;
       transition: transform 0.1s ease, background 0.12s ease, border-color 0.12s ease;
     }
-    body[data-theme="sauron"] .holo-win-btn {
-      border-color: rgba(255, 106, 26, 0.45);
-      background: rgba(255, 106, 26, 0.12);
-    }
     .holo-win-btn.hand-target {
       transform: scale(1.14);
       background: rgba(92, 225, 255, 0.34);
       border-color: #ffffff;
-    }
-    body[data-theme="sauron"] .holo-win-btn.hand-target {
-      transform: scale(1.14);
-      background: rgba(255, 106, 26, 0.4);
-      border-color: #ffb36b;
     }
     .holo-win-body {
       padding: 14px;
@@ -148,9 +121,6 @@ function injectWindowStyles() {
       user-select: text;
       white-space: pre-wrap;
       box-sizing: border-box;
-    }
-    body[data-theme="sauron"] .holo-win-body {
-      color: rgba(255, 236, 227, 0.92);
     }
     .holo-win-body textarea {
       width: 100%;
@@ -165,9 +135,6 @@ function injectWindowStyles() {
       font: inherit;
       outline: none;
       box-sizing: border-box;
-    }
-    body[data-theme="sauron"] .holo-win-body textarea {
-      border-color: rgba(255, 106, 26, 0.28);
     }
     /* Finestra con un video: niente margini, il video riempie tutto il corpo */
     .holo-win-body.media {
@@ -203,21 +170,12 @@ function injectWindowStyles() {
       opacity: 0.85;
       transition: transform 0.1s ease, background 0.12s ease;
     }
-    body[data-theme="sauron"] .holo-win-corner {
-      border-color: rgba(255, 106, 26, 0.5);
-      background: rgba(255, 106, 26, 0.15);
-    }
     .holo-win-corner.hand-target,
     .holo-win.resizing .holo-win-corner {
       opacity: 1;
       transform: scale(1.12);
       background: rgba(92, 225, 255, 0.34);
       border-color: #ffffff;
-    }
-    body[data-theme="sauron"] .holo-win-corner.hand-target,
-    body[data-theme="sauron"] .holo-win.resizing .holo-win-corner {
-      background: rgba(255, 106, 26, 0.4);
-      border-color: #ffb36b;
     }
   `;
   document.head.appendChild(style);

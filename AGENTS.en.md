@@ -45,6 +45,7 @@ Talk to the user in **Italian**, in a simple, short and friendly way (the user i
 - **CONFIGURA** button (top right, appears when moving the mouse): change keys, voice and calendar. An empty calendar field does NOT unlink the calendar: the **SCOLLEGA** button is needed.
 - Jarvis manages the calendar (adds and deletes appointments by voice), remembers important things and answers any question by reasoning with the AI.
 - Using it from another PC at home: `npm run start:lan`. Chrome allows the microphone only on localhost: on the other PC enable `chrome://flags/#unsafely-treat-insecure-origin-as-secure` adding the address `http://PC-IP:4173`. On Windows you may need to open port 4173 in the firewall (always asking the user's permission).
+- One single look: the alternative theme (with its voice and commands) was removed by the user's choice; do not bring it back. A test checks it.
 - Optional background music: an mp3 in `music/theme.mp3`.
 
 ## Customisation (if the user asks)

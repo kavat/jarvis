@@ -95,5 +95,13 @@ test("configurazione: i blocchi stanno in una griglia a due colonne e la scheda 
   assert.match(css, /\.steps \{[^}]*grid-template-columns: repeat\(2/);
   assert.match(css, /\.setup-card \{[^}]*margin: auto/);
   assert.equal((html.match(/<div class="steps">/g) || []).length, 1);
-  assert.equal((html.match(/<section class="step/g) || []).length, 5);
+  assert.equal((html.match(/<section class="step/g) || []).length, 4);
+});
+
+test("nessuna traccia del vecchio tema alternativo nel codice dell'interfaccia", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const f of ["app.js", "scene.js", "audio.js", "server.mjs", "window.js", "hand.js", "styles.css", "index.html"]) {
+    const t = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    assert.doesNotMatch(t, /sauron|data-theme|jarvis_theme|__jarvisTheme/i, f);
+  }
 });

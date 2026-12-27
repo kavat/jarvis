@@ -45,6 +45,7 @@ Parla in italiano, in modo semplice, breve e amichevole. Fai tu il lavoro tecnic
 - Pulsante **CONFIGURA** (in alto a destra, compare muovendo il mouse): cambia chiavi, voce e calendario. Un campo calendario vuoto NON scollega il calendario: serve il pulsante **SCOLLEGA**.
 - Jarvis gestisce l'agenda (aggiunge e cancella impegni a voce), ricorda le cose importanti e risponde a qualunque domanda ragionando con l'AI.
 - Usarlo da un altro PC di casa: `npm run start:lan`. Chrome permette il microfono solo su localhost: sull'altro PC va abilitato `chrome://flags/#unsafely-treat-insecure-origin-as-secure` aggiungendo l'indirizzo `http://IP-DEL-PC:4173`. Su Windows potrebbe servire aprire la porta 4173 nel firewall (sempre chiedendo il permesso all'utente).
+- Un solo aspetto grafico: il tema alternativo (con relativa voce e comandi) è stato rimosso per scelta dell'utente; non reintrodurlo. Lo controlla un test.
 - Musica di sottofondo facoltativa: un mp3 in `music/theme.mp3`.
 
 ## Personalizzazione (se l'utente la chiede)

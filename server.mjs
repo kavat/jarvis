@@ -1,5 +1,5 @@
 // ============================================================================
-// server.mjs — Backend locale J.A.R.V.I.S. / Sauron
+// server.mjs — Backend locale J.A.R.V.I.S.
 // ============================================================================
 
 // Importa il server HTTP nativo di Node.js
@@ -83,13 +83,6 @@ const TYPES = {
   ".woff2": "font/woff2",
   ".mp3": "audio/mpeg",
   ".png": "image/png",
-};
-
-// Profilo vocale Edge-TTS usato automaticamente quando il tema è "sauron"
-const SAURON_VOICE = {
-  voice: process.env.SAURON_TTS_VOICE || "it-IT-DiegoNeural",
-  rate: process.env.SAURON_TTS_RATE || "-14%",
-  pitch: process.env.SAURON_TTS_PITCH || "-18Hz",
 };
 
 // ============================================================================
@@ -886,9 +879,9 @@ function freeTtsLibera() {
   else freeTtsAttive--;
 }
 
-async function freeTTS(text, profile = null) {
+async function freeTTS(text) {
   const s = db.settings;
-  const cfg = profile || { voice: s.ttsVoice, rate: s.ttsRate, pitch: s.ttsPitch };
+  const cfg = { voice: s.ttsVoice, rate: s.ttsRate, pitch: s.ttsPitch };
   await freeTtsSlot();
   try {
     let ultimo;
@@ -972,17 +965,14 @@ async function aggiornaContattiMac() {
 
 const ricercheYoutube = new Map(); // ricerca → { t, results }: 10 minuti di memoria
 const ttsCache = new Map();
-function tts(text, quality = "fast", theme = "jarvis") {
-  const isSauronFree = theme === "sauron" && process.env.JARVIS_VOICE !== "voicestudio" && secrets.VOICE_ENGINE !== "voicestudio";
-  const useStudio = !isSauronFree && (process.env.JARVIS_VOICE === "voicestudio" || secrets.VOICE_ENGINE === "voicestudio");
+function tts(text, quality = "fast") {
+  const useStudio = process.env.JARVIS_VOICE === "voicestudio" || secrets.VOICE_ENGINE === "voicestudio";
   // Voce locale: istantanea e senza internet (opzione `npm run start:veloce`).
-  const useMac = !isSauronFree && !useStudio && VOCE_LOCALE();
-  const useEleven = !isSauronFree && !useStudio && !useMac && key("ELEVENLABS_API_KEY") && Date.now() > elevenDown;
+  const useMac = !useStudio && VOCE_LOCALE();
+  const useEleven = !useStudio && !useMac && key("ELEVENLABS_API_KEY") && Date.now() > elevenDown;
 
   const tag = useMac
     ? `locale|${process.env.JARVIS_LOCAL_ENGINE || "auto"}|${process.env.JARVIS_MAC_VOICE || ""}|${process.env.JARVIS_MAC_RATE || ""}`
-    : isSauronFree
-    ? `sauron-free|${SAURON_VOICE.voice}|${SAURON_VOICE.rate}|${SAURON_VOICE.pitch}`
     : useStudio
     ? `vs|${VOICESTUDIO_URL}|${VOICESTUDIO_MODEL}|${currentVoiceStudioVoice()}`
     : useEleven
@@ -1000,8 +990,6 @@ function tts(text, quality = "fast", theme = "jarvis") {
         console.warn(`[voce] voce locale non disponibile (${e.message}) -> voce gratuita`);
         return freeTTS(text);
       });
-    } else if (isSauronFree) {
-      audio = await freeTTS(text, SAURON_VOICE);
     } else if (useStudio) {
       try {
         audio = await voiceStudioTTS(text);
@@ -1024,7 +1012,7 @@ function tts(text, quality = "fast", theme = "jarvis") {
       audio = await freeTTS(text);
     }
     // Tempo di sintesi di ogni frase (solo quelle non già in cache): serve a capire dove si perde tempo.
-    console.log(`[voce] ${useMac ? "locale" : isSauronFree ? "sauron" : useStudio ? "voicestudio" : useEleven ? "elevenlabs" : "gratuita"} ${Date.now() - t0} ms · "${text.slice(0, 40)}"`);
+    console.log(`[voce] ${useMac ? "locale" : useStudio ? "voicestudio" : useEleven ? "elevenlabs" : "gratuita"} ${Date.now() - t0} ms · "${text.slice(0, 40)}"`);
     await mkdir(ttsDir, { recursive: true }).then(() => scriviFileSicuro(file, audio)).catch(() => {});
     return audio;
   });
@@ -1041,8 +1029,7 @@ async function warmBriefing(attempt = 0) {
   try {
     const lines = (await briefing()).lines;
     for (const l of lines) {
-      await tts(l.text, "high", "jarvis");
-      await tts(l.text, "high", "sauron").catch(() => {});
+      await tts(l.text, "high");
     }
   } catch {
     if (attempt < 20) setTimeout(() => warmBriefing(attempt + 1), 1500);
@@ -1414,10 +1401,10 @@ createServer(async (req, res) => {
 
     // Endpoint sintesi vocale MP3
     if (p === "/api/tts" && req.method === "POST") {
-      const { text, quality, theme } = await json(req);
+      const { text, quality } = await json(req);
       if (!text?.trim()) return send(res, 400, { error: "testo vuoto" });
       try {
-        const audio = await tts(text.trim().slice(0, 1200), quality === "high" ? "high" : "fast", theme === "sauron" ? "sauron" : "jarvis");
+        const audio = await tts(text.trim().slice(0, 1200), quality === "high" ? "high" : "fast");
         res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": audio.length, "Cache-Control": "no-store" });
         return res.end(audio);
       } catch (e) {

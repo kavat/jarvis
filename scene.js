@@ -1,5 +1,5 @@
 // ============================================================================
-// scene.js — Scena 3D di J.A.R.V.I.S. (orb + rete neurale) e Occhio di Sauron
+// scene.js — Scena 3D di J.A.R.V.I.S. (orb + rete neurale)
 // ============================================================================
 // Esporta sia la funzione createScene(canvas, labelLayer) sia la classe
 // JarvisScene per compatibilità completa con app.js.
@@ -11,7 +11,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
-// Funzioni GLSL di rumore simplex e fbm usate negli shader dell'orb e dell'Occhio di Sauron
+// Funzione GLSL di rumore simplex usata negli shader dell'orb
 const NOISE = /* glsl */ `
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
 vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -35,15 +35,6 @@ float snoise(vec3 v){
   p0*=norm.x;p1*=norm.y;p2*=norm.z;p3*=norm.w;
   vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0);m=m*m;
   return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
-}
-float fbm(vec3 p){
-  float v = 0.0, a = 0.5;
-  for (int i = 0; i < 5; i++) {
-    v += a * snoise(p);
-    p = p * 2.05 + vec3(0.37, -0.51, 0.23);
-    a *= 0.5;
-  }
-  return v;
 }`;
 
 // Fragment shader per punti luminosi morbidi
@@ -116,9 +107,6 @@ export function createScene(canvas, labelLayer) {
   // Stato animazione e parametri interpolati
   const S = {
     mode: "boot",
-    theme: "jarvis",
-    sauron: 0,
-    sauronT: 0,
     awake: 0,
     awakeT: 0,
     think: 0,
@@ -236,105 +224,6 @@ export function createScene(canvas, labelLayer) {
     });
     orb.add(new THREE.Points(g, m));
   }
-
-  // ---------- Occhio di Sauron ----------
-  const sauronUniforms = {
-    uTime: { value: 0 },
-    uLevel: { value: 0 },
-    uAwake: { value: 0 },
-    uThink: { value: 0 },
-    uMic: { value: 0 },
-    uLook: { value: new THREE.Vector2(0, 0) },
-    uOpacity: { value: 0 },
-  };
-  const sauronEye = new THREE.Mesh(
-    new THREE.PlaneGeometry(9.6, 5.6, 1, 1),
-    new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      blending: THREE.NormalBlending,
-      uniforms: sauronUniforms,
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main(){
-          vUv = uv * 2.0 - 1.0;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: /* glsl */ `
-        ${NOISE}
-        uniform float uTime, uLevel, uAwake, uThink, uMic, uOpacity;
-        uniform vec2 uLook;
-        varying vec2 vUv;
-
-        void main(){
-          vec2 uv = vec2(vUv.x * 1.12, vUv.y * 1.05);
-
-          float halfW = 0.96;
-          float nx = clamp(abs(uv.x) / halfW, 0.0, 1.0);
-          float almondProfile = pow(max(0.0, 1.0 - pow(nx, 1.85)), 0.72);
-          float maxHalfH = (0.24 + 0.52 * mix(0.45, 1.0, uAwake)) * almondProfile;
-
-          float edgeRipple = snoise(vec3(uv.x * 3.8, uTime * 0.55, 1.7)) * 0.018 * almondProfile;
-          float distY = abs(uv.y) / max(0.004, maxHalfH + edgeRipple);
-
-          float insideEye = 1.0 - smoothstep(0.74, 1.04, distY);
-          float outerAura = (1.0 - smoothstep(0.95, 1.5, distY)) * (1.0 - smoothstep(0.85, 1.12, abs(uv.x) / halfW));
-
-          vec2 lookOffset = uLook * vec2(0.14, 0.04);
-          vec2 p = uv - lookOffset;
-          float rad = length(vec2(p.x * 0.75, p.y * 1.45));
-
-          float speed = 0.55 + uThink * 0.75 + uLevel * 0.85;
-          float flow1 = fbm(vec3(p * vec2(2.4, 3.8) - vec2(0.0, uTime * 0.25 * speed), uTime * 0.22 * speed));
-          float flow2 = fbm(vec3(p * vec2(4.8, 7.5) + vec2(flow1 * 0.55, -uTime * 0.38 * speed), uTime * 0.35));
-          float fibers = 0.5 + 0.5 * snoise(vec3(p.x * 4.5, p.y * 16.0 + flow1 * 2.0, uTime * 0.45 * speed));
-          float contrastFibers = smoothstep(0.22, 0.82, fibers * 0.65 + (0.5 + 0.5 * flow2) * 0.35);
-
-          float lidRim = exp(-pow((distY - 0.88) * 8.5, 2.0)) * (0.45 + 0.35 * contrastFibers);
-
-          float centerGlow = exp(-rad * 1.75) * 0.55;
-          float animBoost = uLevel * 0.12 + uThink * 0.06;
-          float heat = clamp(
-            centerGlow * 0.55 +
-            lidRim * 0.45 +
-            (0.5 + 0.5 * flow1) * 0.32 +
-            contrastFibers * 0.34 +
-            animBoost,
-            0.0, 0.92
-          );
-
-          vec3 cBlack   = vec3(0.01, 0.002, 0.001);
-          vec3 cDarkRed = vec3(0.42, 0.02, 0.003);
-          vec3 cRed     = vec3(0.82, 0.09, 0.008);
-          vec3 cOrange  = vec3(0.98, 0.34, 0.02);
-          vec3 cGold    = vec3(1.0, 0.72, 0.14);
-          vec3 cHot     = vec3(1.0, 0.92, 0.62);
-
-          vec3 col = mix(cBlack, cDarkRed, smoothstep(0.08, 0.28, heat));
-          col = mix(col, cRed, smoothstep(0.28, 0.48, heat));
-          col = mix(col, cOrange, smoothstep(0.48, 0.68, heat));
-          col = mix(col, cGold, smoothstep(0.68, 0.85, heat));
-          col = mix(col, cHot, smoothstep(0.85, 1.0, heat));
-
-          float slitW = 0.062 + uLevel * 0.045 + uMic * 0.01;
-          float slitH = 0.46 + uLevel * 0.06;
-          float taper = 1.0 - 0.68 * pow(clamp(abs(p.y) / slitH, 0.0, 1.0), 1.35);
-          float pupilDist = length(vec2(abs(p.x) / max(0.01, slitW * taper), abs(p.y) / slitH));
-          float pupilMask = 1.0 - smoothstep(0.52, 0.98, pupilDist);
-
-          col = mix(col, cBlack, pupilMask * 0.98);
-
-          float wakeScale = mix(0.45, 1.0, uAwake);
-          float bodyMask = max(insideEye, outerAura * (0.22 + 0.25 * (0.5 + 0.5 * flow1)));
-          float alpha = bodyMask * uOpacity * wakeScale;
-
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
-        }`,
-    })
-  );
-  sauronEye.visible = false;
-  scene.add(sauronEye);
 
   // Nucleo centrale luminoso e anelli orbitali dell'orb
   function glowTexture() {
@@ -564,7 +453,7 @@ export function createScene(canvas, labelLayer) {
   function placeLabels() {
     const w = innerWidth,
       h = innerHeight;
-    const show = S.sauron < 0.5 && S.reveal > 0.85 && S.think < 0.5 && S.mode !== "sleep";
+    const show = S.reveal > 0.85 && S.think < 0.5 && S.mode !== "sleep";
     const pad = w > 900 ? w * 0.3 + 190 : 0;
     for (const L of labels) {
       tmp.copy(nodes[L.node].pos).applyMatrix4(net.matrixWorld).project(camera);
@@ -601,7 +490,6 @@ export function createScene(canvas, labelLayer) {
     const dt = Math.min(clock.getDelta(), 0.05);
     time += dt;
 
-    S.sauron = damp(S.sauron, S.sauronT, 4.5, dt);
     S.awake = damp(S.awake, S.awakeT, S.awakeT > S.awake ? 2.2 : 1.2, dt);
     S.think = damp(S.think, S.thinkT, 3, dt);
     S.level = damp(S.level, S.levelT, S.levelT > S.level ? 22 : 9, dt);
@@ -614,11 +502,6 @@ export function createScene(canvas, labelLayer) {
     const targetScan = S.think > 0.3 ? Math.sin(time * 2.1) * 0.75 : S.mouseX;
     S.scanX = damp(S.scanX, targetScan, 4.5, dt);
 
-    const isSauron = S.sauron > 0.5;
-    orb.visible = !isSauron;
-    net.visible = !isSauron;
-    sauronEye.visible = S.sauron > 0.01;
-
     const aspectZoom = innerWidth / innerHeight < 1 ? 1.8 : 1;
     S.camZ = damp(S.camZ, (S.awakeT ? 11.2 : 15) * aspectZoom, 1.1, dt);
     camera.position.x = damp(camera.position.x, S.mouseX * 0.9 + Math.sin(time * 0.07) * 0.6, 1.5, dt);
@@ -626,130 +509,115 @@ export function createScene(canvas, labelLayer) {
     camera.position.z = S.camZ;
     camera.lookAt(0, 0, 0);
 
-    if (sauronEye.visible) {
-      sauronUniforms.uTime.value = time;
-      sauronUniforms.uLevel.value = S.level;
-      sauronUniforms.uAwake.value = S.awake;
-      sauronUniforms.uThink.value = S.think;
-      sauronUniforms.uMic.value = S.mic * (1 - Math.min(1, S.level * 3));
-      sauronUniforms.uLook.value.set(S.scanX, -S.mouseY * 0.5);
-      sauronUniforms.uOpacity.value = S.sauron;
-      const eyeScale = 1 + Math.sin(time * 1.4) * 0.012 + S.level * 0.04 + S.flash * 0.08;
-      sauronEye.scale.setScalar(eyeScale);
-      sauronEye.lookAt(camera.position);
+    orbUniforms.uTime.value = time;
+    orbUniforms.uLevel.value = S.level;
+    orbUniforms.uAwake.value = S.awake;
+    orbUniforms.uThink.value = S.think;
+    orbUniforms.uBurst.value = S.burst;
+    orbUniforms.uSwirl.value = S.swirl;
+    orbUniforms.uMic.value = S.mic * (1 - Math.min(1, S.level * 3));
+    orb.rotation.y += dt * (0.08 + S.think * 0.35);
+    orb.rotation.x = Math.sin(time * 0.13) * 0.18;
+    const breath = 1 + Math.sin(time * 1.4) * 0.015 * (1 - S.awake * 0.5);
+    orb.scale.setScalar(breath);
+    core.material.opacity = 0.04 + S.awake * 0.05 + S.level * 0.22 + S.think * 0.06 + S.flash * 0.7 + S.mic * 0.06;
+    core.scale.setScalar(1.4 + S.awake * 1.2 + S.level * 1.6 + S.flash * 6);
+
+    rings.forEach((r, k) => {
+      r.pts.rotation.y += dt * r.speed * (1 + S.think * 6 + S.level * 2);
+      r.mat.uniforms.uOpacity.value = S.awake * (0.55 + S.level * 0.6 + S.think * 0.4) * (k === 2 ? S.reveal : 1);
+      const sc = 1 + S.level * 0.06 * (k + 1) + S.burst * (2 + k);
+      r.holder.scale.setScalar(sc);
+    });
+
+    net.rotation.y += dt * (0.025 + S.think * 0.06);
+    net.rotation.x = Math.sin(time * 0.05) * 0.08;
+    const netVis = S.reveal;
+
+    for (let i = 0; i < NODE_N; i++) {
+      const n = nodes[i];
+      const w = n.anchor ? 0 : 0.09 + S.think * 0.05;
+      n.pos.set(
+        n.base.x + Math.sin(time * 0.6 + n.phase) * w,
+        n.base.y + Math.cos(time * 0.5 + n.phase * 1.3) * w,
+        n.base.z + Math.sin(time * 0.4 + n.phase * 0.7) * w
+      );
+      if (n.anchor) n.pos.multiplyScalar(S.awake * breath * (1 + S.burst * 3));
+      n.glow *= Math.exp(-dt * 2.6);
+      const vis = THREE.MathUtils.smoothstep(netVis, n.order - 0.05, n.order + 0.1);
+      nodePos[i * 3] = n.pos.x;
+      nodePos[i * 3 + 1] = n.pos.y;
+      nodePos[i * 3 + 2] = n.pos.z;
+      nodeAlpha[i] = vis * ((n.anchor ? 0.0 : 0.22 + S.think * 0.12) + n.glow * 0.9);
+      nodeSize[i] = n.size * (1 + n.glow * 1.8) * (n.anchor ? 0.6 : 1);
     }
 
-    if (!isSauron) {
-      orbUniforms.uTime.value = time;
-      orbUniforms.uLevel.value = S.level;
-      orbUniforms.uAwake.value = S.awake;
-      orbUniforms.uThink.value = S.think;
-      orbUniforms.uBurst.value = S.burst;
-      orbUniforms.uSwirl.value = S.swirl;
-      orbUniforms.uMic.value = S.mic * (1 - Math.min(1, S.level * 3));
-      orb.rotation.y += dt * (0.08 + S.think * 0.35);
-      orb.rotation.x = Math.sin(time * 0.13) * 0.18;
-      const breath = 1 + Math.sin(time * 1.4) * 0.015 * (1 - S.awake * 0.5);
-      orb.scale.setScalar(breath);
-      core.material.opacity = 0.04 + S.awake * 0.05 + S.level * 0.22 + S.think * 0.06 + S.flash * 0.7 + S.mic * 0.06;
-      core.scale.setScalar(1.4 + S.awake * 1.2 + S.level * 1.6 + S.flash * 6);
+    for (let e = 0; e < EDGE_N; e++) {
+      const E = edges[e],
+        a = nodes[E.a].pos,
+        b = nodes[E.b].pos;
+      edgePos.set([a.x, a.y, a.z, b.x, b.y, b.z], e * 6);
+      E.act *= Math.exp(-dt * 1.8);
+      const vis = THREE.MathUtils.smoothstep(netVis, E.order - 0.05, E.order + 0.12);
+      const al = vis * (0.03 + S.think * 0.035 + E.act * 0.3);
+      edgeAlpha[e * 2] = al;
+      edgeAlpha[e * 2 + 1] = al;
+    }
 
-      rings.forEach((r, k) => {
-        r.pts.rotation.y += dt * r.speed * (1 + S.think * 6 + S.level * 2);
-        r.mat.uniforms.uOpacity.value = S.awake * (0.55 + S.level * 0.6 + S.think * 0.4) * (k === 2 ? S.reveal : 1);
-        const sc = 1 + S.level * 0.06 * (k + 1) + S.burst * (2 + k);
-        r.holder.scale.setScalar(sc);
-      });
-
-      net.rotation.y += dt * (0.025 + S.think * 0.06);
-      net.rotation.x = Math.sin(time * 0.05) * 0.08;
-      const netVis = S.reveal;
-
-      for (let i = 0; i < NODE_N; i++) {
-        const n = nodes[i];
-        const w = n.anchor ? 0 : 0.09 + S.think * 0.05;
-        n.pos.set(
-          n.base.x + Math.sin(time * 0.6 + n.phase) * w,
-          n.base.y + Math.cos(time * 0.5 + n.phase * 1.3) * w,
-          n.base.z + Math.sin(time * 0.4 + n.phase * 0.7) * w
-        );
-        if (n.anchor) n.pos.multiplyScalar(S.awake * breath * (1 + S.burst * 3));
-        n.glow *= Math.exp(-dt * 2.6);
-        const vis = THREE.MathUtils.smoothstep(netVis, n.order - 0.05, n.order + 0.1);
-        nodePos[i * 3] = n.pos.x;
-        nodePos[i * 3 + 1] = n.pos.y;
-        nodePos[i * 3 + 2] = n.pos.z;
-        nodeAlpha[i] = vis * ((n.anchor ? 0.0 : 0.22 + S.think * 0.12) + n.glow * 0.9);
-        nodeSize[i] = n.size * (1 + n.glow * 1.8) * (n.anchor ? 0.6 : 1);
+    if (S.mode !== "sleep" && S.reveal > 0.2) {
+      const rate = 3 + S.think * 75 + S.level * 22 + S.mic * 10;
+      spawnAcc += rate * dt;
+      while (spawnAcc > 1) {
+        spawnAcc--;
+        const src =
+          S.think > 0.4 && Math.random() < 0.6
+            ? anchors[Math.floor(Math.random() * anchors.length)]
+            : Math.floor(Math.random() * 300);
+        fireFrom(src, 1, 0);
       }
+    }
 
-      for (let e = 0; e < EDGE_N; e++) {
-        const E = edges[e],
-          a = nodes[E.a].pos,
-          b = nodes[E.b].pos;
-        edgePos.set([a.x, a.y, a.z, b.x, b.y, b.z], e * 6);
-        E.act *= Math.exp(-dt * 1.8);
-        const vis = THREE.MathUtils.smoothstep(netVis, E.order - 0.05, E.order + 0.12);
-        const al = vis * (0.03 + S.think * 0.035 + E.act * 0.3);
-        edgeAlpha[e * 2] = al;
-        edgeAlpha[e * 2 + 1] = al;
-      }
-
-      if (S.mode !== "sleep" && S.reveal > 0.2) {
-        const rate = 3 + S.think * 75 + S.level * 22 + S.mic * 10;
-        spawnAcc += rate * dt;
-        while (spawnAcc > 1) {
-          spawnAcc--;
-          const src =
-            S.think > 0.4 && Math.random() < 0.6
-              ? anchors[Math.floor(Math.random() * anchors.length)]
-              : Math.floor(Math.random() * 300);
-          fireFrom(src, 1, 0);
-        }
-      }
-
-      let w = 0;
-      for (let k = pulses.length - 1; k >= 0; k--) {
-        const P = pulses[k];
-        const a = nodes[P.from].pos,
-          b = nodes[P.to].pos;
-        const len = a.distanceTo(b) || 1;
-        P.t += (dt * P.speed * 2.2) / len;
-        edges[P.e].act = Math.max(edges[P.e].act, 0.6 * P.energy);
-        if (P.t >= 1) {
-          nodes[P.to].glow = Math.min(1.6, nodes[P.to].glow + 0.7 * P.energy);
-          pulses.splice(k, 1);
-          const chance = (0.28 + S.think * 0.5) * P.energy;
-          if (P.depth < 9 && Math.random() < chance) {
-            const out = nodes[P.to].neighbors.filter((e) => e !== P.e);
-            const branches = Math.random() < S.think * 0.35 ? 2 : 1;
-            for (let q = 0; q < branches && out.length; q++) {
-              const e = out.splice(Math.floor(Math.random() * out.length), 1)[0];
-              spawnPulse(e, P.to, P.energy * 0.92, P.depth + 1);
-            }
+    let w = 0;
+    for (let k = pulses.length - 1; k >= 0; k--) {
+      const P = pulses[k];
+      const a = nodes[P.from].pos,
+        b = nodes[P.to].pos;
+      const len = a.distanceTo(b) || 1;
+      P.t += (dt * P.speed * 2.2) / len;
+      edges[P.e].act = Math.max(edges[P.e].act, 0.6 * P.energy);
+      if (P.t >= 1) {
+        nodes[P.to].glow = Math.min(1.6, nodes[P.to].glow + 0.7 * P.energy);
+        pulses.splice(k, 1);
+        const chance = (0.28 + S.think * 0.5) * P.energy;
+        if (P.depth < 9 && Math.random() < chance) {
+          const out = nodes[P.to].neighbors.filter((e) => e !== P.e);
+          const branches = Math.random() < S.think * 0.35 ? 2 : 1;
+          for (let q = 0; q < branches && out.length; q++) {
+            const e = out.splice(Math.floor(Math.random() * out.length), 1)[0];
+            spawnPulse(e, P.to, P.energy * 0.92, P.depth + 1);
           }
         }
       }
-
-      for (const P of pulses) {
-        const a = nodes[P.from].pos,
-          b = nodes[P.to].pos;
-        for (let s = 0; s < TRAIL; s++) {
-          const t = Math.max(0, P.t - s * 0.035);
-          pulsePos[w * 3] = a.x + (b.x - a.x) * t;
-          pulsePos[w * 3 + 1] = a.y + (b.y - a.y) * t;
-          pulsePos[w * 3 + 2] = a.z + (b.z - a.z) * t;
-          pulseAlpha[w] = (1 - s / TRAIL) * 0.95 * P.energy;
-          pulseSize[w] = (3.2 - s * 0.45) * (0.8 + P.energy * 0.4);
-          w++;
-        }
-      }
-
-      pulseGeo.setDrawRange(0, w);
-      nodeGeo.attributes.position.needsUpdate = nodeGeo.attributes.aAlpha.needsUpdate = nodeGeo.attributes.aSize.needsUpdate = true;
-      edgeGeo.attributes.position.needsUpdate = edgeGeo.attributes.aAlpha.needsUpdate = true;
-      pulseGeo.attributes.position.needsUpdate = pulseGeo.attributes.aAlpha.needsUpdate = pulseGeo.attributes.aSize.needsUpdate = true;
     }
+
+    for (const P of pulses) {
+      const a = nodes[P.from].pos,
+        b = nodes[P.to].pos;
+      for (let s = 0; s < TRAIL; s++) {
+        const t = Math.max(0, P.t - s * 0.035);
+        pulsePos[w * 3] = a.x + (b.x - a.x) * t;
+        pulsePos[w * 3 + 1] = a.y + (b.y - a.y) * t;
+        pulsePos[w * 3 + 2] = a.z + (b.z - a.z) * t;
+        pulseAlpha[w] = (1 - s / TRAIL) * 0.95 * P.energy;
+        pulseSize[w] = (3.2 - s * 0.45) * (0.8 + P.energy * 0.4);
+        w++;
+      }
+    }
+
+    pulseGeo.setDrawRange(0, w);
+    nodeGeo.attributes.position.needsUpdate = nodeGeo.attributes.aAlpha.needsUpdate = nodeGeo.attributes.aSize.needsUpdate = true;
+    edgeGeo.attributes.position.needsUpdate = edgeGeo.attributes.aAlpha.needsUpdate = true;
+    pulseGeo.attributes.position.needsUpdate = pulseGeo.attributes.aAlpha.needsUpdate = pulseGeo.attributes.aSize.needsUpdate = true;
 
     if (S.shock >= 0) {
       S.shock += dt;
@@ -760,18 +628,14 @@ export function createScene(canvas, labelLayer) {
       if (p >= 1) S.shock = -1;
     }
 
-    dust.rotation.y += dt * (isSauron ? 0.002 : 0.006);
-    dust.material.uniforms.uOpacity.value = (isSauron ? 0.25 : 0.5) + S.awake * 0.4;
+    dust.rotation.y += dt * 0.006;
+    dust.material.uniforms.uOpacity.value = 0.5 + S.awake * 0.4;
 
-    bloom.strength = (isSauron ? 0.35 : 0.6) + S.awake * 0.08 + S.level * 0.18 + S.think * 0.1 + S.flash * 0.6;
-    bloom.radius = (isSauron ? 0.35 : 0.5) + S.level * 0.12;
+    bloom.strength = 0.6 + S.awake * 0.08 + S.level * 0.18 + S.think * 0.1 + S.flash * 0.6;
+    bloom.radius = 0.5 + S.level * 0.12;
 
-    if (!isSauron) {
-      net.updateMatrixWorld();
-      placeLabels();
-    } else {
-      layer.innerHTML = "";
-    }
+    net.updateMatrixWorld();
+    placeLabels();
 
     composer.render();
     requestAnimationFrame(frame);
@@ -782,12 +646,6 @@ export function createScene(canvas, labelLayer) {
   return {
     get synapses() {
       return S.synapses;
-    },
-    setTheme(theme) {
-      S.theme = theme === "sauron" ? "sauron" : "jarvis";
-      S.sauronT = S.theme === "sauron" ? 1 : 0;
-      renderer.setClearColor(S.theme === "sauron" ? 0x050100 : 0x000000, 1);
-      if (S.theme === "sauron") layer.innerHTML = "";
     },
     setMode(mode) {
       S.mode = mode;
@@ -811,7 +669,6 @@ export function createScene(canvas, labelLayer) {
     },
     setLabels,
     highlight(k = -1) {
-      if (S.sauron > 0.5) return;
       const L = labels[k >= 0 ? k % labels.length : Math.floor(Math.random() * labels.length)];
       for (let i = 0; i < 14; i++) fireFrom(anchors[Math.floor(Math.random() * anchors.length)], 1.2, 0);
       if (L) {
@@ -821,7 +678,6 @@ export function createScene(canvas, labelLayer) {
       S.flash = Math.max(S.flash, 0.25);
     },
     burstSynapses(n = 30) {
-      if (S.sauron > 0.5) return;
       for (let i = 0; i < n; i++) fireFrom(anchors[Math.floor(Math.random() * anchors.length)], 1, 0);
     },
   };

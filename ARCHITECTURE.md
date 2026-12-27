@@ -122,10 +122,10 @@ Se scegli **Ollama** come cervello e non usi voci a pagamento, le domande restan
 | `setup.mjs` | Installazione: dipendenze e ambiente Python (`npm run setup`) | Node |
 | `voice_service.py` | Voce (`edge-tts`) e trascrizione (Whisper, facoltativo) | Python |
 | `index.html` | Lo scheletro della pagina: tutti i riquadri e il modulo di configurazione | Browser |
-| `styles.css` | L'aspetto grafico, compresi i due temi | Browser |
+| `styles.css` | L'aspetto grafico | Browser |
 | `app.js` | **Il direttore d'orchestra** del frontend | Browser |
 | `audio.js` | Orecchie (`Ears`), bocca (`Mouth`), effetti sonori (`sfx`) | Browser |
-| `scene.js` | La grafica 3D (l'orb di Jarvis e l'Occhio di Sauron) | Browser |
+| `scene.js` | La grafica 3D (l'orb di Jarvis) | Browser |
 | `hand.js` | Riconoscimento delle mani con la webcam | Browser |
 | `window.js` | Le finestre olografiche che si trascinano | Browser |
 | `testo.js` | Funzioni pure sul testo: `stripThinkTags`, `extractSpeakableSentences`, `isGreetingOnly` | Browser |
@@ -225,7 +225,7 @@ Esempio: dici **«Jarvis, segna dentista domani alle 10»**.
 
 1. Il browser apre `index.html`, che carica `app.js` come modulo.
 2. `app.js` crea subito: la scena 3D, il gestore delle finestre, il tracciamento mani, la bocca e le orecchie.
-3. Alla fine del file parte `boot()`: avvia l'orologio, applica il tema, controlla Internet ogni 60 secondi, ripristina le finestre, **precarica il riconoscimento delle mani (e accende la webcam)**, e chiede al server lo stato iniziale (`/api/bootstrap`).
+3. Alla fine del file parte `boot()`: avvia l'orologio, controlla Internet ogni 60 secondi, ripristina le finestre, **precarica il riconoscimento delle mani (e accende la webcam)**, e chiede al server lo stato iniziale (`/api/bootstrap`).
 4. Se nessun cervello è configurato, si apre da sola la finestra **Configura**.
 5. Non c'è più una schermata iniziale: `avviaAscolto()` accende il microfono all'apertura (Chrome chiede il permesso la prima volta) e l'audio si sblocca al primo gesto qualunque (clic, tasto, tocco), oppure subito se il sito è autorizzato a riprodurre audio.
 
@@ -276,9 +276,8 @@ Conseguenza: mentre Jarvis ragiona o parla, **non puoi interromperlo a voce**. P
     ├─ 3. chiudi finestra(e)           → chiude
     ├─ 4. apri/crea una finestra       → crea e accende le mani
     ├─ 5. attiva/disattiva le mani     → webcam
-    ├─ 6. tema Sauron / Jarvis         → cambia tema
-    ├─ 7. riposa / standby             → mette in standby
-    └─ 8. niente di tutto ciò          → se non sei occupato, va all'AI (streamChatAndSpeak)
+    ├─ 6. riposa / standby             → mette in standby
+    └─ 7. niente di tutto ciò          → se non sei occupato, va all'AI (streamChatAndSpeak)
 ```
 
 I passi 1–7 sono **locali**: nessuna rete, risposta immediata. Solo il passo 8 chiama il server. **Regola d'oro**: non mettere mai operazioni lente prima del passo 8.
@@ -294,7 +293,6 @@ Le espressioni sono scritte in `app.js` come "regex" (schemi di testo). Quasi tu
 | «ingrandisci» / «rimpicciolisci la finestra» | Cambia la dimensione di un quarto |
 | «attiva / accendi le mani» (anche «webcam», «telecamera») | Avvia il tracciamento mani |
 | «disattiva / spegni le mani» | Lo ferma |
-| «modalità / tema / passa a / attiva Sauron» oppure «…Jarvis» | Cambia tema (qui basta che la frase **contenga** l'espressione) |
 | «riproduci *titolo*» / «riproduci *titolo* di *artista*» (anche «fai partire», «suona», «fammi sentire», «metti la canzone») | Cerca su YouTube e riproduce il risultato più adatto nella finestra video (sempre la stessa). Se un video non si può incorporare passa al successivo |
 | «pausa», «riprendi», «alza / abbassa il volume», «prossimo», «chiudi il video» | Governano il video aperto. Mentre un video suona si possono dire senza «Jarvis»; ogni altra richiesta richiede «Jarvis …» (il microfono sente anche la musica) |
 | «riposa», «vai in standby», «buonanotte», «stop ascolto» | Standby |
@@ -306,11 +304,10 @@ Le espressioni sono scritte in `app.js` come "regex" (schemi di testo). Quasi tu
 1. `say(frase)` ripulisce il testo (toglie `*`, `#`, ecc.), la mette in una **coda** e **chiede subito l'audio** al server (così le frasi successive sono già pronte).
 2. `next()` prende la frase in testa alla coda, aspetta l'audio e lo riproduce con **Web Audio** (volume ×2 più un compressore che uniforma i livelli).
 3. Se `/api/tts` fallisce, per **quella frase** usa la voce del browser (`speechSynthesis`).
-4. Con il **tema Sauron** il suono viene rallentato (×0,82) e passa da filtri, saturazione e riverbero per diventare cupo.
-5. Mentre parla, un analizzatore misura il volume e lo passa alla scena 3D: l'orb "pulsa" con la voce.
-6. La coda ha un interruttore `open`: durante lo streaming resta `true` (così Jarvis sa che **arriveranno altre frasi**). Alla fine va rimesso a `false` seguito da `next()`, altrimenti resta bloccato su "PARLA".
+4. Mentre parla, un analizzatore misura il volume e lo passa alla scena 3D: l'orb "pulsa" con la voce.
+5. La coda ha un interruttore `open`: durante lo streaming resta `true` (così Jarvis sa che **arriveranno altre frasi**). Alla fine va rimesso a `false` seguito da `next()`, altrimenti resta bloccato su "PARLA".
 
-La cache in memoria usa come chiave `tema|testo`.
+La cache in memoria usa come chiave il testo della frase.
 
 ### 6.8 Lo streaming della risposta (`streamChatAndSpeak`)
 
@@ -335,13 +332,11 @@ Se qualcosa va storto, oggi viene **letto ad alta voce** un messaggio tecnico (v
 
 ### 6.10 La scena 3D (`scene.js`)
 
-Disegna con **three.js** e un effetto "bagliore": un orb di punti collegati (tema Jarvis) o un Occhio infuocato (tema Sauron). La pagina le dice cosa sta succedendo (ascolto, pensiero, voce, livello del microfono) e lei reagisce. Le uniche chiamate che `app.js` usa sono: `setTheme`, `setMode`, `wake`, `setLevel`, `setMic`, `setSpeaking`, `burstSynapses`.
+Disegna con **three.js** e un effetto "bagliore": un orb di punti collegati. La pagina le dice cosa sta succedendo (ascolto, pensiero, voce, livello del microfono) e lei reagisce. Le uniche chiamate che `app.js` usa sono: `setMode`, `wake`, `setLevel`, `setMic`, `setSpeaking`, `burstSynapses`.
 
-### 6.11 I temi
+### 6.11 L'aspetto grafico
 
-- **Jarvis** (azzurro) e **Sauron** (arancio). Cambiano grafica, scena, aspetto delle finestre e **voce** (con Sauron la voce gratuita è più grave e lenta, con effetti).
-- Si cambiano dalla finestra Configura o a voce.
-- La scelta è salvata **solo nel browser** (`localStorage`, chiave `jarvis_theme`), non sul server.
+C'è **un solo aspetto**: azzurro olografico (orb, finestre, pannelli). Non esistono temi alternativi né comandi per cambiarlo; i colori stanno in `styles.css` e nei piccoli stili di `window.js` e `hand.js`.
 
 ### 6.12 I tasti
 
@@ -509,10 +504,9 @@ Viene **riletta a ogni risposta**: le modifiche a mano valgono subito, e il cont
 
 ### 7.9 La voce in uscita: chi parla?
 
-`tts(testo, qualità, tema)` sceglie il motore così:
+`tts(testo, qualità)` sceglie il motore così:
 
 ```
- tema Sauron (e motore ≠ VoiceStudio) ─► voce gratuita con profilo Sauron
  motore = VoiceStudio                  ─► VoiceStudio ─► (se fallisce) ElevenLabs ─► voce gratuita
  chiave ElevenLabs presente            ─► ElevenLabs ─► (se fallisce) voce gratuita
  altrimenti                            ─► voce gratuita (edge-tts via Python)
@@ -529,7 +523,7 @@ Ogni 60 secondi (il server da solo, e la pagina chiedendolo) si prova a contatta
 
 ### 7.11 Configurazione (`/api/setup`)
 
-Il modulo "Attiviamo J.A.R.V.I.S." in `index.html` ha quattro passi: cervello, voce, calendario, tema. Il server controlla (ove possibile) che FreeLLMAPI, la chiave OpenAI/ElevenLabs, Ollama, VoiceStudio e il link del calendario funzionino davvero, e risponde con eventuali errori in italiano. Le chiavi si inseriscono **nella pagina**, mai in chat, e vengono scritte in `data/secrets.json` (permessi riservati al solo utente). Regole: i valori si **verificano prima e si salvano dopo**; un campo calendario vuoto **non** scollega il calendario (serve il pulsante **SCOLLEGA**, che invia `calendarUnlink`); gli indirizzi devono essere `http`/`https`.
+Il modulo "Attiviamo J.A.R.V.I.S." in `index.html` ha tre passi: cervello, voce, calendario (più il riquadro dei link ai pannelli dei servizi). Il server controlla (ove possibile) che FreeLLMAPI, la chiave OpenAI/ElevenLabs, Ollama, VoiceStudio e il link del calendario funzionino davvero, e risponde con eventuali errori in italiano. Le chiavi si inseriscono **nella pagina**, mai in chat, e vengono scritte in `data/secrets.json` (permessi riservati al solo utente). Regole: i valori si **verificano prima e si salvano dopo**; un campo calendario vuoto **non** scollega il calendario (serve il pulsante **SCOLLEGA**, che invia `calendarUnlink`); gli indirizzi devono essere `http`/`https`.
 
 ### 7.12 I file che il server mostra al browser
 
@@ -570,7 +564,6 @@ Whisper scarta le "frasi inventate" che compaiono con rumore e silenzio (sottoti
 
 | Chiave | Contenuto |
 |---|---|
-| `jarvis_theme` | Il tema scelto |
 | `jarvis_holo_windows_v1` | Copia di riserva delle finestre |
 
 ### Le impostazioni più utili (`data/jarvis.json` → `settings`)
@@ -611,7 +604,6 @@ Le variabili d'ambiente hanno la precedenza sui valori in `secrets.json`. Si usa
 | `HA_URL`, `HA_CLIENT_ID`, `HA_REFRESH_TOKEN` (o `HA_TOKEN`), `HA_ALEXA_ENTITY` | Home Assistant per Alexa (in `data/secrets.json`; li scrive `deploy/ha-link.mjs`) | — |
 | `VOICESTUDIO_URL`, `VOICESTUDIO_MODEL`, `VOICESTUDIO_VOICE` | VoiceStudio | `localhost:3900`, `omnivoice`, `default` |
 | `JARVIS_VOICE_PORT` | Porta del servizio Python | `8765` |
-| `SAURON_TTS_VOICE`, `SAURON_TTS_RATE`, `SAURON_TTS_PITCH` | Voce del tema Sauron | `it-IT-DiegoNeural`, `-14%`, `-18Hz` |
 | `WHISPER_MODEL` | Dimensione di Whisper | `base` |
 | `CALENDAR_ICS_URL` | Link del calendario | — |
 
@@ -636,7 +628,7 @@ Chi modifica il codice deve rispettarle. Ognuna ha un perché.
 3. **Un solo riconoscimento vocale alla volta.** *Perché:* due motori insieme producono doppie risposte.
 4. **Coda vocale.** Nel `finally` di `streamChatAndSpeak`: `mouth.open = false` e poi `mouth.next()`. *Perché:* altrimenti resta bloccato su "PARLA".
 5. **Tag `<think>`.** Si tolgono sia sul server (`createThinkStripper`) sia nel browser (`stripThinkTags`). Se cambi uno, controlla l'altro.
-6. **Cache audio.** Ogni parametro che cambia la voce deve entrare nella chiave di cache, sul server (`tts()`) e nel browser (`Mouth.fetchAudio`, che oggi usa solo `tema|testo`). *Perché:* altrimenti si riascoltano voci vecchie.
+6. **Cache audio.** Ogni parametro che cambia la voce deve entrare nella chiave di cache, sul server (`tts()`) e nel browser (`Mouth.fetchAudio`, che oggi usa solo il testo). *Perché:* altrimenti si riascoltano voci vecchie.
 7. **Risposte "da parlare".** Frasi brevi, niente markdown, niente emoji. Se cambi `instructions()` mantieni questi vincoli.
 8. **Tre cervelli, un solo comportamento.** Ogni modifica a strumenti o flusso va provata su FreeLLMAPI, Ollama e OpenAI. Il passaggio automatico a Ollama senza Internet **non deve scrivere** nella configurazione.
 9. **Nomi dei file frontend.** Un nuovo file `.js` del browser va nella cartella principale con un nome di **sole lettere minuscole** (niente trattini o numeri), altrimenti il server non lo mostra. I `.mjs` non vengono mai serviti.
