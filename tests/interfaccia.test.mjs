@@ -87,3 +87,13 @@ test("riempiModelli: nessun modello → voce informativa", () => {
   assert.equal(menu.children[0].value, "");
   assert.match(menu.children[0].textContent, /Nessun modello/);
 });
+
+test("configurazione: i blocchi stanno in una griglia a due colonne e la scheda non taglia la parte alta", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(css, /\.steps \{[^}]*grid-template-columns: repeat\(2/);
+  assert.match(css, /\.setup-card \{[^}]*margin: auto/);
+  assert.equal((html.match(/<div class="steps">/g) || []).length, 1);
+  assert.equal((html.match(/<section class="step/g) || []).length, 5);
+});

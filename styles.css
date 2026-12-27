@@ -157,13 +157,16 @@ body.show-controls #controls { opacity: 1; }
 #agenda li.focus::before { content: ""; position: absolute; left: -16px; width: 2px; height: 1.4em; background: #fff; box-shadow: 0 0 10px #fff; }
 
 /* ---------- configurazione guidata ---------- */
-.setup { position: fixed; inset: 0; z-index: 30; display: none; place-items: center; overflow-y: auto; padding: 32px 16px; background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(10px); cursor: default; }
+.setup { position: fixed; inset: 0; z-index: 30; display: none; place-items: center; overflow-y: auto; padding: 24px 16px; background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(10px); cursor: default; }
 body.show-setup .setup { display: grid; }
 body.show-setup { cursor: default; }
-.setup-card { width: min(620px, 100%); padding: 34px 34px 28px; background: #050505; border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 30px 120px rgba(0, 0, 0, 0.9), 0 0 60px rgba(255, 255, 255, 0.05); user-select: text; }
+.setup-card { width: min(1120px, 100%); margin: auto; /* «auto» e non «center»: se la scheda è più alta dello schermo si scorre e la parte alta resta visibile */ padding: 30px 34px 26px; background: #050505; border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 30px 120px rgba(0, 0, 0, 0.9), 0 0 60px rgba(255, 255, 255, 0.05); user-select: text; }
 .setup-card .kicker { font-size: 9px; letter-spacing: 0.34em; color: var(--dim); }
-.setup-card h2 { margin: 10px 0 22px; font-weight: 200; font-size: 30px; letter-spacing: -0.01em; }
-.step { padding: 18px 0; border-top: 1px solid var(--line); }
+.setup-card h2 { margin: 8px 0 18px; font-weight: 200; font-size: 30px; letter-spacing: -0.01em; }
+.steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.step { padding: 18px 20px 20px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.02); min-width: 0; }
+.step.wide { grid-column: 1 / -1; }
+@media (max-width: 900px) { .steps { grid-template-columns: minmax(0, 1fr); } }
 .step-head { display: flex; gap: 16px; }
 .step-head > b { font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--dim); padding-top: 3px; }
 .step h3 { font-weight: 500; font-size: 14px; letter-spacing: 0.02em; }
