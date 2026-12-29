@@ -21,6 +21,8 @@ import { leggiComandoMedia, COMANDI_SENZA_NOME, titoloBreve } from "./comandimed
 import { ChiamataTelefono } from "./telefono.js";
 import { leggiComandoAlexa } from "./comandialexa.js";
 import { leggiComandoTV, ignoraPerTV } from "./comanditv.js";
+import { leggiComandoAgenti, siNo, leggiRispostaAgente, riepilogoVocale } from "./comandiagenti.js";
+import { preparaFinestraAgenti } from "./agentiui.js";
 import { leggiComandoChiamata, capisciRisposta, PAROLE_TIPO } from "./comanditelefono.js";
 
 // Funzione abbreviata per ottenere un elemento HTML dal suo attributo id
@@ -58,6 +60,13 @@ let silenzioAlexaFino = 0;  // Dopo aver parlato ad Alexa Jarvis non ascolta per
 let alexaConfig = { libero: false, comandi: [] };
 let alexaLetta = 0;
 let chiamataInAttesa = null; // Domanda aperta di Jarvis per la telefonata («intendi Mario Rossi?»)
+let uiAgenti = null;         // Finestra AGENTI aperta (null = chiusa)
+let statoAgenti = null;      // Ultima foto della squadra letta dal server
+let domandaAgenti = null;    // Domanda di un agente appena fatta a voce: la prossima frase è la risposta { id, t }
+let confermaAgenti = null;   // «Vuoi davvero eliminare tutti gli agenti?» in attesa di sì/no { tipo, t }
+const domandeDette = new Set();   // Domande già lette a voce in questa pagina
+const domandeRimandate = new Map(); // id domanda → quando la si può richiedere
+const annunciDetti = new Set();
 let fraseDetteRecenti = []; // ultime frasi pronunciate da Jarvis: servono a riconoscere il suo stesso eco
 let lastActivity = Date.now(); // ultimo momento di dialogo: serve al ritorno automatico in attesa
 let calendarUnlink = false; // True se nella configurazione è stato premuto SCOLLEGA CALENDARIO
@@ -1289,6 +1298,206 @@ async function gestisciMedia(cmd) {
  * avvia lo streaming verso il cervello AI.
  * @param {string} text - Comando pulito dell'utente
  */
+// ============================================================================
+// AGENTI: Jarvis coordina una squadra che lavora sul server anche a Jarvis chiuso (lib/agenti.mjs)
+// ============================================================================
+
+const chiAgenti = () => state?.settings?.addressAs || "signore";
+
+/** Apre (o porta in primo piano) la finestra AGENTI. */
+function apriAgenti() {
+  const win = windows.create({
+    id: "agenti", tag: "AGENTI", title: "SQUADRA", media: true, width: 580, height: 540,
+    onClose: () => { uiAgenti = null; },
+  });
+  if (!uiAgenti) {
+    uiAgenti = preparaFinestraAgenti(win.bodyEl, azioniAgenti);
+    if (statoAgenti) uiAgenti.aggiorna(statoAgenti);
+  }
+  aggiornaAgenti();
+}
+
+const azioniAgenti = {
+  async nuovaMissione(obiettivo, n) {
+    uiAgenti?.messaggio("Pianifico la squadra…");
+    try { await api("/api/agenti/missione", { method: "POST", body: JSON.stringify({ obiettivo, n }) }); uiAgenti?.messaggio(""); }
+    catch (e) { uiAgenti?.messaggio(e.message); }
+    await aggiornaAgenti();
+  },
+  ferma: (id) => azioneAgenti("ferma", { agente: id }),
+  riprendi: (id) => azioneAgenti("riprendi", { agente: id }),
+  elimina: (id) => azioneAgenti("elimina", { agente: id }),
+  annullaMissione: (id) => azioneAgenti("annulla", { missione: id }),
+  async rispondi(domanda, testo) {
+    try {
+      await api("/api/agenti/risposta", { method: "POST", body: JSON.stringify({ domanda, testo }) });
+      if (domandaAgenti?.id === domanda) domandaAgenti = null;
+    } catch (e) { uiAgenti?.messaggio(e.message); }
+    await aggiornaAgenti();
+  },
+};
+
+async function azioneAgenti(azione, extra = {}) {
+  const r = await api("/api/agenti/azione", { method: "POST", body: JSON.stringify({ azione, ...extra }) });
+  await aggiornaAgenti();
+  return r;
+}
+
+/** Legge la squadra dal server, ridisegna la finestra e, se Jarvis è libero, dice a voce domande e novità. */
+async function aggiornaAgenti() {
+  let st;
+  try { st = await api("/api/agenti"); } catch { return; }
+  statoAgenti = st;
+  uiAgenti?.aggiorna(st);
+  annunciaAgenti(st);
+}
+
+/** Jarvis è sveglio e non sta facendo altro? Solo allora può parlare di sua iniziativa. */
+const puoParlareDaSolo = () => awake && !sleeping && !speaking && !busy && !mouth.busy && !inChiamata && !ears.paused && !chiamataInAttesa;
+
+function annunciaAgenti(st) {
+  const aperte = st.domandeAperte || [];
+  const adesso = Date.now();
+
+  // Domande: una alla volta, la più vecchia. La prossima frase dell'utente sarà la risposta.
+  const prossima = aperte.find((d) => (domandeRimandate.get(d.id) || 0) < adesso);
+  if (domandaAgenti && !aperte.some((d) => d.id === domandaAgenti.id)) domandaAgenti = null; // risposta data da un altro punto (la finestra)
+  if (prossima && !domandaAgenti) {
+    const agente = (st.agenti || []).find((a) => a.id === prossima.agenteId);
+    if (!awake || sleeping) {
+      if (!domandeDette.has(`avviso-${prossima.id}`)) {
+        domandeDette.add(`avviso-${prossima.id}`);
+        showReply(`${agente?.nome || "Un agente"} ha una domanda per te: di' «${state.settings.wakeWord || "Jarvis"}» per sentirla.`);
+      }
+    } else if (puoParlareDaSolo()) {
+      domandeDette.add(prossima.id);
+      domandaAgenti = { id: prossima.id, t: adesso };
+      lastActivity = adesso;
+      speak(`${chiAgenti()}, ${agente?.nome || "un agente"} ha bisogno di te: ${prossima.testo}`);
+      return;
+    }
+  }
+
+  // Novità: missione conclusa, agente fermo per errore
+  const nuovi = (st.annunci || []).filter((x) => x.tipo !== "domanda" && !annunciDetti.has(x.id));
+  if (nuovi.length && puoParlareDaSolo()) {
+    const x = nuovi[0];
+    annunciDetti.add(x.id);
+    lastActivity = adesso;
+    api("/api/agenti/letti", { method: "POST", body: JSON.stringify({ ids: [x.id] }) }).catch(() => {});
+    speak(`${chiAgenti()}, ${x.testo}`);
+  }
+}
+
+/** Comandi vocali per gli agenti. */
+async function gestisciAgenti(cmd) {
+  const chi = chiAgenti();
+  const parole = (n) => `${n} ${n === 1 ? "agente" : "agenti"}`;
+  try {
+    switch (cmd.tipo) {
+      case "missione": {
+        apriAgenti();
+        showReply("Sto pianificando la squadra…");
+        setStatus("PIANIFICO LA SQUADRA", "think");
+        const r = await api("/api/agenti/missione", { method: "POST", body: JSON.stringify({ obiettivo: cmd.obiettivo, n: cmd.n }) });
+        await aggiornaAgenti();
+        return speak(`Squadra al lavoro, ${chi}: ${parole(r.agenti.length)} per «${cmd.obiettivo}»: ${r.agenti.map((a) => a.nome).join(", ")}. Ti avviso se hanno bisogno di te.`);
+      }
+      case "agente": {
+        apriAgenti();
+        const r = await api("/api/agenti/agente", { method: "POST", body: JSON.stringify({ nome: cmd.nome, compito: cmd.compito }) });
+        await aggiornaAgenti();
+        return speak(`Agente ${r.nome} al lavoro, ${chi}.`);
+      }
+      case "elimina": {
+        const r = await azioneAgenti("elimina", { agente: cmd.agente });
+        return speak(`Agente ${r.esito} eliminato, ${chi}.`);
+      }
+      case "ferma": {
+        const r = await azioneAgenti("ferma", { agente: cmd.agente });
+        return speak(`Agente ${r.esito} in pausa, ${chi}.`);
+      }
+      case "riprendi": {
+        const r = await azioneAgenti("riprendi", { agente: cmd.agente });
+        return speak(`Agente ${r.esito} di nuovo al lavoro, ${chi}.`);
+      }
+      case "fermaTutti": {
+        const r = await azioneAgenti("fermaTutti");
+        return speak(r.esito ? `Ho messo in pausa ${parole(r.esito)}, ${chi}.` : `Non c'è nessun agente da fermare, ${chi}.`);
+      }
+      case "riprendiTutti": {
+        let n = 0;
+        for (const a of (statoAgenti?.agenti || []).filter((x) => ["fermo", "errore", "inattivo"].includes(x.stato))) {
+          await api("/api/agenti/azione", { method: "POST", body: JSON.stringify({ azione: "riprendi", agente: a.id }) });
+          n++;
+        }
+        await aggiornaAgenti();
+        return speak(n ? `Ho rimesso al lavoro ${parole(n)}, ${chi}.` : `Nessun agente era fermo, ${chi}.`);
+      }
+      case "eliminaTutti":
+      case "annullaMissione":
+        confermaAgenti = { tipo: cmd.tipo, t: Date.now() };
+        return speak(cmd.tipo === "eliminaTutti" ? `Vuoi davvero eliminare tutti gli agenti, ${chi}? Di' sì o no.` : `Vuoi davvero annullare la missione, ${chi}? Di' sì o no.`);
+      case "stato":
+        await aggiornaAgenti();
+        return speak(riepilogoVocale(statoAgenti, chi));
+      case "apri":
+        apriAgenti();
+        return speak(`Ecco gli agenti, ${chi}.`);
+      case "chiudi":
+        windows.close("agenti");
+        return speak(`Finestra degli agenti chiusa, ${chi}. Continuano a lavorare.`);
+    }
+  } catch (e) {
+    if (/non trovato/i.test(e.message)) return speak(`Non trovo quell'agente, ${chi}.`);
+    return speak(`Non ci sono riuscito, ${chi}: ${e.message}.`);
+  } finally {
+    if (!speaking && !inChiamata) setStatus(awake ? "IN ASCOLTO" : "STANDBY", awake ? "listen" : "");
+  }
+}
+
+/** Sì/no a «vuoi davvero…?». Restituisce true se la frase era la risposta. */
+async function rispondiConfermaAgenti(testo) {
+  const c = confermaAgenti;
+  confermaAgenti = null;
+  const r = siNo(testo);
+  if (!r) return false; // un'altra frase: la domanda decade
+  const chi = chiAgenti();
+  if (r === "no") return speak(`Va bene, non faccio nulla, ${chi}.`), true;
+  if (c.tipo === "eliminaTutti") {
+    const x = await azioneAgenti("eliminaTutti");
+    speak(`Ho eliminato ${x.esito} ${x.esito === 1 ? "agente" : "agenti"}, ${chi}.`);
+  } else {
+    await azioneAgenti("annulla", {});
+    speak(`Missione annullata, ${chi}: gli agenti sono in pausa.`);
+  }
+  return true;
+}
+
+/** La frase dell'utente è la risposta alla domanda appena fatta da un agente? */
+async function rispondiADomandaAgente(testo) {
+  const dom = domandaAgenti;
+  const chi = chiAgenti();
+  const r = leggiRispostaAgente(testo);
+  if (r.tipo === "vuota") return false;
+  if (r.tipo === "rimanda") {
+    domandaAgenti = null;
+    domandeRimandate.set(dom.id, Date.now() + 10 * 60_000);
+    return speak(`Va bene ${chi}, la domanda resta nella finestra degli agenti.`), true;
+  }
+  try {
+    const x = await api("/api/agenti/risposta", { method: "POST", body: JSON.stringify({ domanda: dom.id, testo: r.testo }) });
+    domandaAgenti = null;
+    aggiornaAgenti();
+    speak(`Ho girato la risposta a ${x.agente || "all'agente"}, ${chi}.`);
+  } catch (e) {
+    domandaAgenti = null; // già risposta altrove o agente eliminato
+    return false;
+  }
+  return true;
+}
+
+
 async function handleIntent(text, { daVoce = false } = {}) {
   const cleanCmd = text.replace(/[.!?]+$/, "").trim();
   if (!cleanCmd) return;
@@ -1301,6 +1510,25 @@ async function handleIntent(text, { daVoce = false } = {}) {
   if (chiamataInAttesa) {
     if (Date.now() - chiamataInAttesa.t > 30_000) chiamataInAttesa = null;
     else if (await rispondiADomandaChiamata(cleanCmd)) return;
+  }
+
+  // Conferma di un comando pesante sugli agenti («eliminare tutti gli agenti? sì»)
+  if (confermaAgenti) {
+    if (Date.now() - confermaAgenti.t > 30_000) confermaAgenti = null;
+    else if (await rispondiConfermaAgenti(cleanCmd)) return;
+  }
+
+  // Comandi sugli agenti: creare la squadra, fermare, riprendere, eliminare, stato
+  const agCmd = leggiComandoAgenti(cleanCmd);
+  if (agCmd) return gestisciAgenti(agCmd);
+
+  // Un agente ha fatto una domanda a voce: se la frase non è un altro comando, è la risposta
+  if (domandaAgenti) {
+    if (Date.now() - domandaAgenti.t > 5 * 60_000) domandaAgenti = null;
+    else {
+      const altro = leggiComandoTV(cleanCmd) || leggiComandoAlexa(cleanCmd, alexaConfig) || leggiComandoChiamata(cleanCmd) || leggiComandoMedia(cleanCmd) || SLEEP_CMD.test(cleanCmd);
+      if (!altro && (await rispondiADomandaAgente(cleanCmd))) return;
+    }
   }
 
   // «modalità televisione» (accesa/spenta)
@@ -1727,6 +1955,9 @@ async function boot() {
   setStatus("STANDBY", "");
   avviaAscolto();
   avviaControlloInattivita();
+  // Squadra di agenti: la foto si rilegge ogni 3 secondi (i compiti vivono sul server, non qui)
+  setInterval(aggiornaAgenti, 3000);
+  aggiornaAgenti();
   setInterval(aggiornaIndicatoreMic, 250);
   aggiornaAlexaSeVecchia();
   aggiornaIndicatoreMic();

@@ -30,7 +30,7 @@ Poi consenti il microfono e di' **«Ciao Jarvis»**.
 sudo ./deploy/compose/install.sh
 ```
 
-Installa in un colpo solo nginx (HTTPS, senza password), Jarvis, FreeLLMAPI, Home Assistant (per Alexa), VoiceStudio e Ollama. Poi apri `https://NOME.local`. Guida completa e primi accessi: `ARCHITECTURE.md` §16.
+Installa in un colpo solo nginx (HTTPS, senza password), Jarvis, FreeLLMAPI, Home Assistant (per Alexa), VoiceStudio e Ollama. Poi apri `https://NOME.local`. Guida completa e primi accessi: `ARCHITECTURE.md` §16. **Tutte le frasi che Jarvis capisce**: `COMANDI.md`.
 
 ## Installazione manuale
 

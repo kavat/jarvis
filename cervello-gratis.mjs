@@ -58,6 +58,17 @@ export async function status(secrets) {
   return out;
 }
 
+// Gli id delle AI gratuite pronte adesso: servono a dare un'AI diversa a ogni agente (si fissa l'id nella richiesta).
+export async function modelliPronti(secrets) {
+  const { url, key } = await locate(secrets);
+  if (!key) return [];
+  try {
+    const r = await fetch(`${url}/models?execution_status=ready`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return [];
+    return ((await r.json()).data || []).map((m) => m.id).filter((id) => id && id !== "auto" && id !== "fusion" && !id.startsWith("auto:"));
+  } catch { return []; }
+}
+
 // "groq/llama-3.3-70b-versatile" → { provider: "GROQ", model: "llama-3.3-70b-versatile" }
 export function brainLabel(via) {
   const [p, ...m] = String(via || "").split("/");
@@ -77,7 +88,7 @@ export async function streamChat(opts, onText, onBrain, signal) {
   for (let n = 0; ; n++) {
     opts.onWait?.({ attempt: n + 1, of: tries.length, model: tries[n] }); // l'interfaccia mostra «in attesa di…»
     try {
-      return await streamOnce({ ...opts, model: tries[n], session: n ? `jarvis-${Date.now()}` : "jarvis" }, onText, onBrain, signal);
+      return await streamOnce({ ...opts, model: tries[n], session: n ? `${opts.session || "jarvis"}-${Date.now()}` : (opts.session || "jarvis") }, onText, onBrain, signal);
     } catch (e) {
       if (!e.slow || n >= tries.length - 1 || signal?.aborted) throw e;
       console.log(`[mente] ${e.via || "un'AI"} non risponde da ${FIRST_WORD_MS / 1000}s: provo un'altra AI`);
@@ -107,7 +118,7 @@ async function streamOnce({ url, key, model, messages, tools, session }, onText,
   const r = await fetch(`${url}/chat/completions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Session-Id": session },
-    body: JSON.stringify({ model, messages, tools: chatTools(tools), tool_choice: "auto", stream: true, temperature: 0.6 }),
+    body: JSON.stringify({ model, messages, ...(tools?.length ? { tools: chatTools(tools), tool_choice: "auto" } : {}), stream: true, temperature: 0.6 }),
     signal: ctrl.signal,
   });
   if (!r.ok) {

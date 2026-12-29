@@ -4,7 +4,7 @@
 
 > Architecture guide, written for people who **have never programmed**.
 > Derived from reading the real code on **1 December 2026**. If code and document disagree, the code is right: fix the document.
-> To install and use Jarvis see `README.en.md` and `AGENTS.en.md`. Here we explain **how it is built inside**.
+> To install and use Jarvis see `README.en.md` and `AGENTS.en.md`; for the list of every phrase it understands see `COMANDI.en.md`. Here we explain **how it is built inside**.
 
 ---
 
@@ -134,6 +134,9 @@ If you choose **Ollama** as the brain and do not use paid voices, your questions
 | `telefono.js` | Call window, timer, END; during a call Jarvis does not run commands | Browser |
 | `comanditelefono.js` | Understands «call *contact*» and yes/no/choice answers | Browser |
 | `comanditv.js` | «TV mode»: with the TV on, Jarvis answers only if its name is in the sentence. Turn on with «Jarvis, modalità televisione» or the **TV** button, off with «Jarvis, disattiva la modalità televisione» or the button; the choice survives a page reload | Browser |
+| `comandiagenti.js` | Voice commands for the agent team («crea una squadra di 3 agenti per…» = create a team of 3 agents for…, «ferma/riprendi/elimina l'agente X», «a che punto sono gli agenti») and the answers to their questions | Browser |
+| `agentiui.js` | The content of the **AGENTI** holographic window (safe drawing, `textContent` only) | Browser |
+| `lib/agenti.mjs` | The agent engine: missions, agents, bulletin board, questions to the user, saving to disk, resuming after a restart | Node |
 | `comandialexa.js` | Understands «tell Alexa …» and picks which phrase to forward to Alexa (only those in the list, unless free mode) | Browser |
 | `lib/alexa.mjs` | Checks and cleans `data/alexa.json` (the list of phrases for Alexa) | Node |
 | `comandimedia.js` | Voice commands for videos: «play…», pause, resume, volume, next, close | Browser |
@@ -287,6 +290,8 @@ Steps 1–7 are **local**: no network, immediate answer. Only step 8 calls the s
 
 ### 6.6 Local voice commands (phrases that work)
 
+> The **complete, up-to-date** list of every phrase is in `COMANDI.en.md`; this table shows only the main ones.
+
 The expressions are written in `app.js` as "regex" (text patterns). Almost all must match the **whole sentence**: a normal sentence that happens to contain one of these words does not trigger them.
 
 | You say | What happens |
@@ -397,6 +402,28 @@ Rules: only phrases in the list; if you speak directly to Alexa («Alexa, accend
 
 **Not verified on a real Echo.** The `play_media … custom` format is the one documented by Alexa Media Player; Home Assistant's automatic setup (`/api/onboarding/*`) was written from documentation, not tried on a real installation: if a step fails the script reports it and you finish from the browser.
 
+### 6.15 The agent team (Jarvis as coordinator)
+
+Jarvis can lead **several agents** working together on a common goal. An agent is a small Jarvis with a name, a role, tasks and **its own AI**: with FreeLLMAPI every agent gets a different AI pinned to it (the model id is written in the request, so agent 1 uses AI 1, agent 2 uses AI 2…; if that one is busy it falls back to any, `auto:fast`). With Ollama or OpenAI everyone uses that brain.
+
+How to use it (by voice or from the **AGENTI** window):
+
+1. «Jarvis, crea una squadra di 3 agenti per *goal*» (or «nuova missione: …»). Jarvis (the coordinator) asks its AI to split the goal into tasks, creates the agents and starts them. One agent only: «crea un agente chiamato Luca per *task*».
+2. «Come stanno gli agenti» / «a che punto sono gli agenti» → spoken summary. «Apri gli agenti» / «chiudi gli agenti» → the window (it is one of the holographic windows, always with PAUSA, RIPRENDI, ELIMINA buttons).
+3. «Ferma l'agente Luca» / «ferma l'agente 2» · «riprendi l'agente Luca» · «elimina l'agente Luca». Heavy actions ask for confirmation: «elimina tutti gli agenti», «annulla la missione» (yes/no).
+
+How they work: each agent repeats small steps, and at every step answers with **one JSON object**: `nota` (writes to the shared **bulletin board** that the others read), `messaggio` (writes to a colleague), `domanda` (asks the user) or `fine` (hands in the task result). Plain JSON text is used instead of the AI's native tools so that it also works with small models (gemma3:1b); a JSON cut in half is recovered, and free text counts as a hand-in. When everyone is done, Jarvis writes the mission **summary**.
+
+**Tasks go on even if Jarvis is closed or asleep**: agents run in the **server** (`lib/agenti.mjs`), not in the browser, and the state is saved at every step in `data/agenti.json`; if the server restarts they resume by themselves.
+
+**Questions to the user**: when an agent cannot go on without you, it stops (`ASPETTA TE`) and the question stays queued on the server. If Jarvis is awake and free it says it aloud («Jarvis, Zoe ha bisogno di te: …») and **the next sentence is the answer** (unless it is another command; «più tardi» postpones it, the question stays in the window, where you can also answer by typing). If Jarvis is off, the question waits and is asked as soon as you turn it on and wake it. The answer goes **to the agent that asked**, which resumes.
+
+Routes (`server.mjs`): `GET /api/agenti` (state, open questions, news), `POST /api/agenti/missione`, `/agente`, `/azione` (`ferma`, `riprendi`, `elimina`, `fermaTutti`, `eliminaTutti`, `annulla`), `/risposta`, `/letti`, `GET /api/agenti/modelli`. The page re-reads the state every 3 seconds.
+
+Deliberate limits (in `LIMITI`, `lib/agenti.mjs`): at most 8 agents (`JARVIS_AGENTI_MAX`, cap 16), 8 steps per task, 160 AI calls per mission (free plans have daily limits), 2 calls in parallel overall, three errors in a row and the agent stops and tells you (resume with RIPRENDI). **Agents do not run commands, touch files or browse**: they think, write and ask; the AI cannot make the computer do anything. With Ollama (`num_predict: 180`) answers are short: that is normal.
+
+**Not verified**: tested with a fake FreeLLMAPI (agents with different AIs, question, answer, summary, resume after restart in the tests), not with real free AIs and not in a browser: the window and the voice commands must be tried live.
+
 ## 7. The backend (the Node server)
 
 ### 7.1 The thread of `server.mjs`
@@ -427,6 +454,7 @@ The file is a single block, divided into nine numbered sections:
 | `/api/briefing` | GET | The greeting sentences and today's appointments |
 | `/api/agenda` | GET | Today's appointments and the week number |
 | `/api/windows` | GET / POST | Reads / saves the windows in `data/windows.json` |
+| `/api/agenti` (+ `/missione`, `/agente`, `/azione`, `/risposta`, `/letti`, `/modelli`) | GET / POST | The agent team (see 6.15) |
 | `/api/net/health` | GET | Is there Internet? Which brain is active? Does Ollama answer? |
 | `/api/voice/health` | GET | Is the voice service alive? Is Whisper there? |
 | `/api/tts` | POST | From text to mp3 (maximum 1200 characters) |
@@ -558,6 +586,7 @@ Whisper discards the "invented sentences" that appear with noise and silence (su
 | `secrets.json` | **Keys and private links**: OpenAI, ElevenLabs, FreeLLMAPI, calendar, `BRAIN`, `VOICE_ENGINE`… | Better from the page. **Never share it** |
 | `JARVIS-MEMORIA.md` | The memory (see 7.7) | Yes, it is made for that |
 | `windows.json` | Position and content of the windows | Better not |
+| `agenti.json` | Agents, missions, bulletin board and open questions (tasks restart from here after a restart) | Better not |
 | `tts-cache/` | The mp3 files already generated (grows, does not empty itself) | Can be deleted |
 | `models/` | Whisper models | Can be deleted (they will be downloaded again) |
 
@@ -596,6 +625,7 @@ Environment variables take precedence over the values in `secrets.json`. They ar
 | `FREELLM_API_KEY`, `FREELLM_URL` | FreeLLMAPI key and address | found by itself / `localhost:3001` |
 | `JARVIS_FREE_MODEL` | FreeLLMAPI model | `auto` |
 | `JARVIS_FREE_TIMEOUT_MS` | Wait for the first word before changing AI | `15000` |
+| `JARVIS_AGENTI_MAX` | Maximum number of agents (1–16) | `8` |
 | `OLLAMA_BASE_URL`, `JARVIS_OLLAMA_MODEL` | Ollama | `localhost:11434` / first model |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | ElevenLabs voice | — |
 | `YOUTUBE_API_KEY` | *Optional.* Free YouTube Data API key: more stable search, embeddable videos only (`data/secrets.json` or environment variable) | — |

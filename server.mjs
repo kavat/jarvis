@@ -36,6 +36,7 @@ import { creaBackend, creaTelefono, leggiContattiMac } from "./lib/telefono.mjs"
 import { leggiConfigurazioneAlexa } from "./lib/alexa.mjs";
 import { creaClienteHA } from "./lib/homeassistant.mjs";
 import { linkServizi } from "./lib/servizi.mjs";
+import { creaGestoreAgenti } from "./lib/agenti.mjs";
 import { leggiVcf, unisciContatti, cercaContatto, numeroInRubrica, normalizzaNumero } from "./lib/contatti.mjs";
 // Ricerca dei video di YouTube (per «riproduci …»)
 import { cercaVideo } from "./lib/youtube.mjs";
@@ -55,6 +56,7 @@ const root = fileURLToPath(new URL("./", import.meta.url));
 const dataDir = join(root, "data");
 const dbFile = join(dataDir, "jarvis.json");         // Impostazioni, eventi locali, memorie
 const secretsFile = join(dataDir, "secrets.json");   // Chiavi API e preferenze sensibili
+const agentiFile = join(dataDir, "agenti.json");     // Agenti, missioni e domande aperte (i compiti proseguono anche a Jarvis chiuso)
 const windowsFile = join(dataDir, "windows.json");   // Posizione e contenuto finestre olografiche
 const ttsDir = join(dataDir, "tts-cache");           // Cache su disco dei file MP3 generati
 const memory = createMemory(join(dataDir, "JARVIS-MEMORIA.md"));
@@ -1245,8 +1247,59 @@ async function json(req) {
   return s ? JSON.parse(s) : {};
 }
 
+// ============================================================================
+// AGENTI: Jarvis coordina una squadra (lib/agenti.mjs). Girano qui nel server, non nel browser.
+// ============================================================================
+let modelliAgenti = { t: 0, lista: [] };
+async function ragionaAgente({ brain, system, user, sessione, signal }) {
+  let testo = "";
+  const onText = (t) => { testo += t; };
+  const mode = brainMode();
+  if (mode === "free") {
+    const where = await free.locate(secrets);
+    if (!where.key) throw new Error("il cervello gratuito non è collegato");
+    const messages = [{ role: "system", content: system }, { role: "user", content: user }];
+    const scelti = [...new Set([brain?.model || "auto:fast", "auto:fast"])]; // se l'AI fissata è piena si ripiega su una qualsiasi
+    let ultimo;
+    for (const model of scelti) {
+      testo = "";
+      try {
+        await free.streamChat({ ...where, model, messages, tools: [], session: sessione }, onText, () => {}, signal);
+        if (testo.trim()) return testo;
+      } catch (e) {
+        ultimo = e;
+        if (signal?.aborted) throw e;
+      }
+    }
+    throw ultimo || new Error("risposta vuota");
+  }
+  if (mode === "ollama") {
+    const st = await ollama.status();
+    const model = process.env.JARVIS_OLLAMA_MODEL || db.settings.ollamaModel || st.models?.[0];
+    if (!st.online || !model) throw new Error("Ollama non raggiungibile");
+    await ollama.streamChat({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }] }, onText, signal);
+    return testo;
+  }
+  if (!key("OPENAI_API_KEY")) throw new Error("manca la chiave OpenAI");
+  const model = await pickModel();
+  await streamOnce({ model, instructions: system, input: [{ role: "user", content: user }] }, onText, signal);
+  return testo;
+}
+const agenti = creaGestoreAgenti({
+  ragiona: ragionaAgente,
+  carica: async () => (await leggiJsonSicuro(agentiFile, null, { etichetta: "data/agenti.json" })).valore,
+  salva: (stato) => scriviJsonSicuro(agentiFile, stato),
+  modelli: async () => {
+    if (brainMode() !== "free") return [];
+    if (Date.now() - modelliAgenti.t > 60_000) modelliAgenti = { t: Date.now(), lista: await free.modelliPronti(secrets) };
+    return modelliAgenti.lista;
+  },
+  limiti: Number(process.env.JARVIS_AGENTI_MAX) > 0 ? { maxAgenti: Math.min(Number(process.env.JARVIS_AGENTI_MAX), 16) } : {},
+});
+
 // Inizializzazione dati, memoria e controllo rete all'avvio
 await loadData();
+await agenti.avvia(); // riprende i compiti rimasti a metà
 await memory.init(db.memories);
 await checkInternetAndFallback({ force: true });
 setTimeout(warmBriefing, 800);
@@ -1326,6 +1379,44 @@ createServer(async (req, res) => {
         console.warn(`[youtube] ricerca non riuscita: ${e.message}`);
         return send(res, 502, { error: "YouTube non raggiungibile" });
       }
+    }
+
+    // Agenti: stato per la finestra AGENTI e per le domande da fare all'utente
+    if (p === "/api/agenti" && req.method === "GET") return send(res, 200, agenti.stato());
+    if (p === "/api/agenti/modelli" && req.method === "GET") return send(res, 200, { modelli: await free.modelliPronti(secrets) });
+    if (p === "/api/agenti/missione" && req.method === "POST") {
+      const b = await json(req);
+      try { return send(res, 200, await agenti.creaMissione({ obiettivo: b.obiettivo, n: b.n })); }
+      catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === "/api/agenti/agente" && req.method === "POST") {
+      const b = await json(req);
+      try { return send(res, 200, await agenti.creaAgente({ nome: b.nome, ruolo: b.ruolo, compito: b.compito, modello: b.modello })); }
+      catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === "/api/agenti/azione" && req.method === "POST") {
+      const b = await json(req);
+      const az = String(b.azione || "");
+      let esito = null;
+      if (az === "ferma") esito = agenti.ferma(b.agente);
+      else if (az === "riprendi") esito = agenti.riprendi(b.agente);
+      else if (az === "elimina") esito = agenti.elimina(b.agente);
+      else if (az === "fermaTutti") esito = agenti.fermaTutti().length;
+      else if (az === "eliminaTutti") esito = agenti.eliminaTutti();
+      else if (az === "annulla") esito = agenti.annullaMissione(b.missione);
+      else return send(res, 400, { error: "azione sconosciuta" });
+      if (esito === null) return send(res, 404, { error: "agente non trovato" });
+      return send(res, 200, { ok: true, esito });
+    }
+    if (p === "/api/agenti/risposta" && req.method === "POST") {
+      const b = await json(req);
+      try { return send(res, 200, { ok: true, agente: agenti.rispondi(String(b.domanda || ""), b.testo) }); }
+      catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === "/api/agenti/letti" && req.method === "POST") {
+      const b = await json(req);
+      agenti.segnaLetti(Array.isArray(b.ids) ? b.ids.map(String).slice(0, 100) : []);
+      return send(res, 200, { ok: true });
     }
 
     // Alexa: le frasi che Jarvis può girare ad Alexa (data/alexa.json, riletto a ogni richiesta: è piccolo)

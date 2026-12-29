@@ -5,7 +5,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const radice = fileURLToPath(new URL("../", import.meta.url));
-const COPPIE = ["README", "AGENTS", "ARCHITECTURE", "PROGETTO-CLAUDE"];
+const COPPIE = ["README", "AGENTS", "ARCHITECTURE", "PROGETTO-CLAUDE", "COMANDI"];
 const leggi = (f) => readFileSync(radice + f, "utf8");
 // Numerazione dei titoli: «## 16.», «### 16.3», «#### 16.6.2» (i titoli senza numero si ignorano).
 const numeri = (t) => [...t.matchAll(/^#{2,4} (\d+(?:\.\d+)*)\.? /gm)].map((m) => m[1]);
