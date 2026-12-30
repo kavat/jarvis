@@ -301,7 +301,7 @@ Le espressioni sono scritte in `app.js` come "regex" (schemi di testo). Quasi tu
 | «disattiva / spegni le mani» | Lo ferma |
 | «riproduci *titolo*» / «riproduci *titolo* di *artista*» (anche «fai partire», «suona», «fammi sentire», «metti la canzone») | Cerca su YouTube e riproduce il risultato più adatto nella finestra video (sempre la stessa). Se un video non si può incorporare passa al successivo |
 | «pausa», «riprendi», «alza / abbassa il volume», «prossimo», «chiudi il video» | Governano il video aperto. Mentre un video suona si possono dire senza «Jarvis»; ogni altra richiesta richiede «Jarvis …» (il microfono sente anche la musica) |
-| «esegui diagnostica», «stato del sistema» (e varianti: elenco in `COMANDI.md`) | Apre il pannello diagnostico (come il tasto `D`, con le righe SISTEMA e AGENTI; AGENTI dice «NON ESISTONO» se non ce ne sono) e legge a voce i dati: pannello, `/api/setup`, `/api/net/health`, `/api/voice/health`, agenti (`comandidiagnostica.js`, `eseguiDiagnostica` in `app.js`) |
+| «esegui diagnostica», «stato del sistema» (e varianti: elenco in `COMANDI.md`) | Apre il pannello diagnostico (come il tasto `D`, con le righe SISTEMA e AGENTI; AGENTI dice «NON ESISTONO» se non ce ne sono) e legge a voce i dati (a fine lettura il pannello si richiude da solo): pannello, `/api/setup`, `/api/net/health`, `/api/voice/health`, agenti (`comandidiagnostica.js`, `eseguiDiagnostica` in `app.js`) |
 | «riposa», «vai in standby», «buonanotte», «stop ascolto» | Standby |
 | «Ciao Jarvis», «ehi», «buongiorno»… | Briefing: saluto, impegni di oggi, «dimmi pure» |
 | «svegliati» o «Jarvis» (in standby) | Si risveglia e fa il briefing |
@@ -349,7 +349,7 @@ C'è **un solo aspetto**: azzurro olografico (orb, finestre, pannelli). Non esis
 
 | Tasto | Cosa fa |
 |---|---|
-| `D` | Mostra/nasconde la **diagnostica** (stato, microfono, motore, registrazione, voce, cervello, sistema, agenti — «NON ESISTONO» se non ce ne sono —, rete, ultimo testo sentito, note). Si apre anche dicendo «esegui diagnostica» (che poi legge i dati a voce) |
+| `D` | Mostra/nasconde la **diagnostica** (stato, microfono, motore, registrazione, voce, cervello, sistema, agenti — «NON ESISTONO» se non ce ne sono —, rete, ultimo testo sentito, note). Si apre anche dicendo «esegui diagnostica» (legge i dati a voce e poi si richiude da solo) |
 | `T` | Porta il cursore nella barra per **scrivere** a Jarvis invece di parlare |
 | `W` | Sveglia Jarvis a mano e dice «Sì?» |
 | `R` | **Reset**: ferma la voce, annulla la risposta in corso, svuota la cronologia e i sottotitoli |

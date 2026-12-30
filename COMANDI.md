@@ -29,7 +29,7 @@
 |---|---|
 | «che ore sono» · «che ora è» · «mi dici l'ora» · «dimmi l'ora» · «che ore fai» · «l'ora esatta» | Dice l'ora |
 | «che giorno è» · «quanti ne abbiamo» · «che data è» · «in che giorno siamo» · «data di oggi / domani / ieri» · «che giorno della settimana è» (anche con «domani», «dopodomani», «ieri», «l'altro ieri») | Dice la data (frasi di più di 9 parole vanno all'AI) |
-| «esegui diagnostica» · «esegui diagnostica del sistema» · «stato del sistema» · «Jarvis, esegui diagnostica» · «avvia / lancia / fai / mostra la diagnostica» · «come sta il sistema» | **Apre il pannello della diagnostica** (lo stesso del tasto `D`, con le righe SISTEMA e AGENTI in più; AGENTI mostra «NON ESISTONO» se non ce ne sono) e **legge a voce i dati**: stato, Internet, cervello attivo e ultima AI usata, FreeLLMAPI (quante AI pronte), Ollama, voce, Whisper, microfono (livello), motore di ascolto, calendario, agenti (anche quelli fermi per errore) e le ultime note. Chiude con «Da controllare: …» se c'è qualcosa che non va, oppure «Non vedo problemi». Il pannello resta aperto: si chiude col tasto `D` |
+| «esegui diagnostica» · «esegui diagnostica del sistema» · «stato del sistema» · «Jarvis, esegui diagnostica» · «avvia / lancia / fai / mostra la diagnostica» · «come sta il sistema» | **Apre il pannello della diagnostica** (lo stesso del tasto `D`, con le righe SISTEMA e AGENTI in più; AGENTI mostra «NON ESISTONO» se non ce ne sono) e **legge a voce i dati**: stato, Internet, cervello attivo e ultima AI usata, FreeLLMAPI (quante AI pronte), Ollama, voce, Whisper, microfono (livello), motore di ascolto, calendario, agenti (anche quelli fermi per errore) e le ultime note. Chiude con «Da controllare: …» se c'è qualcosa che non va, oppure «Non vedo problemi». Finito il report a voce, **il pannello si richiude da solo** (si riapre col tasto `D`) |
 | «quanto fa 12 per 75» · «calcola 15% di 200» · «radice quadrata di 81» · «5 al quadrato» · «100 diviso 4» · «più», «meno», «per cento», parentesi a voce | Calcolatrice: risponde subito il risultato |
 
 ## 4. Finestre olografiche e mani
@@ -113,7 +113,7 @@ Ogni frase che non corrisponde a nessun comando sopra va al cervello (gratuito, 
 
 | Tasto | Cosa fa |
 |---|---|
-| `D` | Mostra/nasconde la diagnostica (stato, microfono, ascolto, registrazione, voce, cervello, sistema, agenti, rete, ultima frase sentita, note). A voce: «esegui diagnostica» |
+| `D` | Mostra/nasconde la diagnostica (stato, microfono, ascolto, registrazione, voce, cervello, sistema, agenti, rete, ultima frase sentita, note). A voce: «esegui diagnostica» (si apre, legge e si richiude da sola) |
 | `T` | Scrivi a Jarvis invece di parlare |
 | `W` | Sveglia Jarvis a mano («Sì?») |
 | `R` | Reset: ferma la voce e annulla la risposta in corso |

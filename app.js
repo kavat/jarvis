@@ -1150,10 +1150,10 @@ async function gestisciAlexa(cmd) {
 // ----------------------------------------------------------------------------
 // Telefonate
 // ----------------------------------------------------------------------------
-/** Aspetta che Jarvis finisca di parlare (al massimo 8 secondi): la sua voce non deve finire nella telefonata. */
-async function attendiFineVoce() {
+/** Aspetta che Jarvis finisca di parlare (di serie al massimo 8 secondi; la diagnostica ne aspetta fino a 120): la sua voce non deve finire nella telefonata. */
+async function attendiFineVoce(massimoMs = 8000) {
   await new Promise((r) => setTimeout(r, 200));
-  const limite = Date.now() + 8000;
+  const limite = Date.now() + massimoMs;
   while ((speaking || mouth.busy) && Date.now() < limite) await new Promise((r) => setTimeout(r, 100));
   await new Promise((r) => setTimeout(r, 400));
 }
@@ -1417,7 +1417,11 @@ async function eseguiDiagnostica() {
   };
   const r = riepilogoDiagnostica({ pannello, setup, rete, voce, agenti: statoAgenti }, chi);
   debug("debugServer", r.riga);
-  return speak(r.testo);
+  speak(r.testo);
+  // Finito il report a voce (anche se lungo, fino a 2 minuti), il pannello si richiude da solo
+  await attendiFineVoce(120_000);
+  setDebugVisible(false);
+  return r.testo;
 }
 
 /** Comandi vocali per gli agenti. */
