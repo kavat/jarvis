@@ -36,7 +36,7 @@ import { creaBackend, creaTelefono, leggiContattiMac } from "./lib/telefono.mjs"
 import { leggiConfigurazioneAlexa } from "./lib/alexa.mjs";
 import { creaClienteHA } from "./lib/homeassistant.mjs";
 import { linkServizi } from "./lib/servizi.mjs";
-import { creaGestoreAgenti } from "./lib/agenti.mjs";
+import { creaGestoreAgenti, eQuota } from "./lib/agenti.mjs";
 import { leggiVcf, unisciContatti, cercaContatto, numeroInRubrica, normalizzaNumero } from "./lib/contatti.mjs";
 // Ricerca dei video di YouTube (per «riproduci …»)
 import { cercaVideo } from "./lib/youtube.mjs";
@@ -1251,7 +1251,7 @@ async function json(req) {
 // AGENTI: Jarvis coordina una squadra (lib/agenti.mjs). Girano qui nel server, non nel browser.
 // ============================================================================
 let modelliAgenti = { t: 0, lista: [] };
-async function ragionaAgente({ brain, system, user, sessione, signal }) {
+async function ragionaAgente({ brain, system, user, sessione, signal, segnala }) {
   let testo = "";
   const onText = (t) => { testo += t; };
   const mode = brainMode();
@@ -1269,6 +1269,7 @@ async function ragionaAgente({ brain, system, user, sessione, signal }) {
       } catch (e) {
         ultimo = e;
         if (signal?.aborted) throw e;
+        if (eQuota(e) && model !== "auto:fast") segnala?.({ tipo: "esaurita", model }); // l'AI fissata è senza crediti: si passerà a un'altra
       }
     }
     throw ultimo || new Error("risposta vuota");

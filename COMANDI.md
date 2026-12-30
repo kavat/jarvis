@@ -90,9 +90,9 @@ Mentre un video suona, **pausa, riprendi, volume, prossimo e chiudi** si possono
 | «ferma / sospendi / metti in pausa l'agente *Nome o numero*» | Lo mette in pausa |
 | «riprendi / riattiva l'agente *Nome o numero*» | Lo rimette al lavoro |
 | «elimina / cancella / rimuovi l'agente *Nome o numero*» | Lo elimina |
-| «ferma tutti gli agenti» · «riprendi gli agenti» | Pausa / ripresa di tutti |
+| «ferma tutti gli agenti» · «riprendi gli agenti» | Pausa / ripresa di tutti (anche di quelli in attesa perché i crediti delle AI sono finiti: riprovano subito) |
 | «elimina tutti gli agenti» · «annulla la missione» | Chiede conferma («sì» / «no») |
-| «a che punto sono gli agenti» · «come stanno gli agenti» · «cosa stanno facendo gli agenti» · «stato degli agenti» | Riassunto a voce |
+| «a che punto sono gli agenti» · «come stanno gli agenti» · «cosa stanno facendo gli agenti» · «stato degli agenti» | Riassunto a voce, compresi i motivi degli agenti fermi per errore |
 | «apri / mostra gli agenti» · «mostra la squadra» | Apre la finestra AGENTI |
 | «chiudi gli agenti» · «chiudi la finestra degli agenti» | La chiude (gli agenti continuano a lavorare) |
 | *(quando un agente ti fa una domanda)* la tua frase successiva | È la risposta, girata a quell'agente. «rispondi: …» fa da prefisso se vuoi essere esplicito; «più tardi», «non ora», «salta» rimandano (la domanda resta nella finestra) |

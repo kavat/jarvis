@@ -268,3 +268,8 @@ details a { color: #fff; }
 .agenti-corpo details { margin-top: 6px; }
 .agenti-corpo summary { cursor: pointer; font-size: 10px; letter-spacing: 0.18em; color: var(--dim); }
 .agenti-corpo .ag-nota { margin: 4px 0 0 8px; line-height: 1.4; }
+.agenti-corpo .s-errore { border-color: #fff; background: rgba(255,255,255,0.07); }
+.agenti-corpo .ag-errore { margin: 6px 0; padding: 6px 8px; border: 1px solid #fff; border-left-width: 4px; }
+.agenti-corpo .ag-err-titolo { font-size: 10px; letter-spacing: 0.18em; font-weight: 700; }
+.agenti-corpo .ag-err-testo { margin-top: 3px; line-height: 1.4; user-select: text; word-break: break-word; }
+.agenti-corpo .ag-err-compito { margin-top: 3px; color: var(--dim); font-size: 11px; }

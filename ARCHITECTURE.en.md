@@ -422,6 +422,19 @@ Routes (`server.mjs`): `GET /api/agenti` (state, open questions, news), `POST /a
 
 Deliberate limits (in `LIMITI`, `lib/agenti.mjs`): at most 8 agents (`JARVIS_AGENTI_MAX`, cap 16), 8 steps per task, 160 AI calls per mission (free plans have daily limits), 2 calls in parallel overall, three errors in a row and the agent stops and tells you (resume with RIPRENDI). **Agents do not run commands, touch files or browse**: they think, write and ask; the AI cannot make the computer do anything. With Ollama (`num_predict: 180`) answers are short: that is normal.
 
+**If the AIs run out of credits** (error 429/402, «quota», «rate limit»…): handled separately, it does not count as an error.
+1. The AI pinned to that agent is set aside for 30 minutes and the agent gets **another** ready one (preferring one its colleagues are not using). The wasted attempt does not use up the mission's call cap.
+2. If **all** are exhausted (or the second one fails too), the agent goes to `ATTESA CREDITI` (waiting for credits): it keeps its task and retries by itself after **2, 5, 15, 30 minutes** (then every 30). The mission stays open. Jarvis says it aloud **once** every 15 minutes («i crediti delle intelligenze artificiali sono finiti… riprovano alle 14:30»).
+3. At any time: RIPRENDI (or «riprendi gli agenti») retries now, PAUSA stops it. After a server restart the wait resumes where it was.
+4. Errors **other** than credits (AI not answering, network) stay as before: three attempts in a row and the agent stops (`ERRORE`).
+With local Ollama there are no credits; with OpenAI the same wait applies. The credit waits are limited too: after 6 (about 2 hours) the agent stops with `ERRORE`.
+
+**When an agent stops because of an error** (three errors in a row, credits still exhausted, call cap, unexpected error), after the recovery attempts are over:
+- the **real reason** (e.g. `l'AI non risponde (ECONNREFUSED …)`), the number of attempts and the pending task stay saved on the agent (field `errore`, in `data/agenti.json`);
+- the **AGENTI window** opens by itself (if closed) and shows on the agent's card a highlighted box «ERRORE · DOPO N TENTATIVI» with the reason; the error also appears in the mission summary («PROBLEMI: …»);
+- **Jarvis says it aloud** («l'agente Ugo si è fermato dopo 3 tentativi. Motivo: … Puoi rimetterlo al lavoro dalla finestra degli agenti, oppure dire: riprendi l'agente Ugo»). In standby the text shows on screen and the sentence is spoken as soon as it is awake and free. «A che punto sono gli agenti» includes the error reasons;
+- RIPRENDI (button or voice) clears the error and puts the agent back to work.
+
 **Not verified**: tested with a fake FreeLLMAPI (agents with different AIs, question, answer, summary, resume after restart in the tests), not with real free AIs and not in a browser: the window and the voice commands must be tried live.
 
 ## 7. The backend (the Node server)

@@ -50,6 +50,20 @@ test("la finestra AGENTI mostra squadra, domanda, bacheca e riepilogo; i pulsant
   assert.match(t, /fare il <b>piano<\/b>/); // il testo del server resta testo, non diventa HTML
   assert.match(t, /BACHECA \(1\)/);
 
+  // Agente fermo per errore: il motivo è in evidenza nella finestra
+  ui.aggiorna({ missioni: [], agenti: [{ id: "a3", nome: "Ada", ruolo: "x", stato: "errore", brain: { model: "" }, compitoAttuale: "scrivere", fatti: 0, totale: 1, compiti: [], log: [], errore: { testo: "l'AI non risponde (ECONNREFUSED)", tentativi: 3, t: 0, compito: "scrivere" } }] });
+  assert.match(radice.textContent, /ERRORE · DOPO 3 TENTATIVI/);
+  assert.match(radice.textContent, /ECONNREFUSED/);
+  assert.match(radice.textContent, /Compito fermo: scrivere/);
+  ui.aggiorna({ agenti: [], missioni: [] });
+  ui.aggiorna({
+    missioni: [{ id: "m1", stato: "attiva", obiettivo: "fare il <b>piano</b>", riepilogo: "", bacheca: [{ da: "Ugo", testo: "dato 42" }] }],
+    agenti: [
+      { id: "a1", nome: "Ugo", ruolo: "ricercatore", stato: "lavora", brain: { model: "groq/llama-3.3-70b" }, compitoAttuale: "cercare", fatti: 0, totale: 2, compiti: [], log: [{ t: 0, testo: "Creato" }] },
+      { id: "a2", nome: "Zoe", ruolo: "redattore", stato: "attesa-utente", brain: { model: "" }, compitoAttuale: "scrivere", fatti: 1, totale: 2, compiti: [{ stato: "fatto", titolo: "bozza", risultato: "ok" }], log: [], domanda: { id: "d1", testo: "Per quale città?" } },
+    ],
+  });
+
   const bottoni = trova(radice, (n) => n.tag === "button");
   bottoni.find((b) => b.textContent === "PAUSA").listeners.click[0]();
   bottoni.filter((b) => b.textContent === "ELIMINA")[1].listeners.click[0]();

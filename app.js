@@ -1378,6 +1378,14 @@ function annunciaAgenti(st) {
     }
   }
 
+  // Un agente si è fermato per un errore: la finestra si apre da sola e mostra il motivo; a voce lo dice appena si può
+  const errori = (st.annunci || []).filter((x) => x.tipo === "errore" && !annunciDetti.has(`aperta-${x.id}`));
+  if (errori.length) {
+    for (const x of errori) annunciDetti.add(`aperta-${x.id}`);
+    if (!uiAgenti) apriAgenti();
+    if (!awake || sleeping) showReply(`Errore negli agenti: ${errori[0].testo}`);
+  }
+
   // Novità: missione conclusa, agente fermo per errore
   const nuovi = (st.annunci || []).filter((x) => x.tipo !== "domanda" && !annunciDetti.has(x.id));
   if (nuovi.length && puoParlareDaSolo()) {
@@ -1427,7 +1435,7 @@ async function gestisciAgenti(cmd) {
       }
       case "riprendiTutti": {
         let n = 0;
-        for (const a of (statoAgenti?.agenti || []).filter((x) => ["fermo", "errore", "inattivo"].includes(x.stato))) {
+        for (const a of (statoAgenti?.agenti || []).filter((x) => ["fermo", "errore", "inattivo", "attesa-crediti"].includes(x.stato))) {
           await api("/api/agenti/azione", { method: "POST", body: JSON.stringify({ azione: "riprendi", agente: a.id }) });
           n++;
         }

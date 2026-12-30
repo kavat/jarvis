@@ -90,9 +90,9 @@ While a video plays, **pause, resume, volume, next and close** can also be said 
 | «ferma / sospendi / metti in pausa l'agente *Name or number*» | Pauses it |
 | «riprendi / riattiva l'agente *Name or number*» | Puts it back to work |
 | «elimina / cancella / rimuovi l'agente *Name or number*» | Deletes it |
-| «ferma tutti gli agenti» · «riprendi gli agenti» | Pause / resume everyone |
+| «ferma tutti gli agenti» · «riprendi gli agenti» | Pause / resume everyone (also those waiting because the AI credits ran out: they retry at once) |
 | «elimina tutti gli agenti» · «annulla la missione» | Asks for confirmation («sì» / «no») |
-| «a che punto sono gli agenti» · «come stanno gli agenti» · «cosa stanno facendo gli agenti» · «stato degli agenti» | Spoken summary |
+| «a che punto sono gli agenti» · «come stanno gli agenti» · «cosa stanno facendo gli agenti» · «stato degli agenti» | Spoken summary, including the reasons of agents stopped by an error |
 | «apri / mostra gli agenti» · «mostra la squadra» | Opens the AGENTI window |
 | «chiudi gli agenti» · «chiudi la finestra degli agenti» | Closes it (agents keep working) |
 | *(when an agent asks you a question)* your next sentence | It is the answer, forwarded to that agent. «rispondi: …» works as an explicit prefix; «più tardi», «non ora», «salta» postpone it (the question stays in the window) |

@@ -56,4 +56,6 @@ test("riepilogo a voce", () => {
   assert.match(r, /1 in attesa di una tua risposta/);
   assert.match(r, /Missione: fare il piano/);
   assert.match(r, /Ugo: cercare dati/);
+  const e = riepilogoVocale({ agenti: [{ nome: "Ada", stato: "errore", errore: { testo: "l'AI non risponde (ECONNREFUSED)" } }], missioni: [] }, "signore");
+  assert.match(e, /Ada è fermo per un errore: l'AI non risponde \(ECONNREFUSED\)/);
 });

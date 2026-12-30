@@ -102,7 +102,7 @@ export function leggiRispostaAgente(testo) {
   return { tipo: "risposta", testo: originale };
 }
 
-const STATI_PAROLE = { lavora: "sta lavorando", "attesa-utente": "aspetta una tua risposta", finito: "ha finito", errore: "si è fermato per un errore", fermo: "è in pausa", inattivo: "è fermo" };
+const STATI_PAROLE = { lavora: "sta lavorando", "attesa-utente": "aspetta una tua risposta", "attesa-crediti": "aspetta che tornino i crediti", finito: "ha finito", errore: "si è fermato per un errore", fermo: "è in pausa", inattivo: "è fermo" };
 
 /** Frase da dire a voce sullo stato della squadra. `stato` è la risposta di GET /api/agenti. */
 export function riepilogoVocale(stato, chi = "") {
@@ -113,11 +113,13 @@ export function riepilogoVocale(stato, chi = "") {
   if (conta("lavora")) parti.push(`${conta("lavora")} al lavoro`);
   if (conta("attesa-utente")) parti.push(`${conta("attesa-utente")} in attesa di una tua risposta`);
   if (conta("finito")) parti.push(`${conta("finito")} ${conta("finito") === 1 ? "ha finito" : "hanno finito"}`);
+  if (conta("attesa-crediti")) parti.push(`${conta("attesa-crediti")} in attesa perché i crediti delle AI sono finiti`);
   if (conta("fermo")) parti.push(`${conta("fermo")} in pausa`);
   if (conta("errore")) parti.push(`${conta("errore")} fermi per un errore`);
   const m = (stato.missioni || []).filter((x) => x.stato === "attiva").at(-1);
   const dettaglio = ag.filter((a) => a.stato === "lavora" && a.compitoAttuale).slice(0, 3).map((a) => `${a.nome}: ${a.compitoAttuale}`).join(". ");
-  return [`Ho ${ag.length} ${ag.length === 1 ? "agente" : "agenti"}: ${parti.join(", ")}.`, m ? `Missione: ${m.obiettivo}.` : "", dettaglio].filter(Boolean).join(" ");
+  const guasti = ag.filter((a) => a.stato === "errore" && a.errore).slice(0, 3).map((a) => `${a.nome} è fermo per un errore: ${a.errore.testo}`).join(". ");
+  return [`Ho ${ag.length} ${ag.length === 1 ? "agente" : "agenti"}: ${parti.join(", ")}.`, m ? `Missione: ${m.obiettivo}.` : "", dettaglio, guasti].filter(Boolean).join(" ");
 }
 
 export { STATI_PAROLE };

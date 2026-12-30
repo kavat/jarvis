@@ -11,6 +11,7 @@ const ETICHETTE = {
   "attesa-utente": "ASPETTA TE",
   finito: "FINITO",
   errore: "ERRORE",
+  "attesa-crediti": "ATTESA CREDITI",
   fermo: "IN PAUSA",
   inattivo: "FERMO",
 };
@@ -110,6 +111,14 @@ function disegna(stato, azioni) {
     riempi.style.width = `${a.totale ? Math.round((a.fatti / a.totale) * 100) : 0}%`;
     barra.append(riempi);
     card.append(barra);
+    if (a.errore) {
+      const box = el("div", "ag-errore");
+      box.append(el("div", "ag-err-titolo", `ERRORE${a.errore.tentativi ? ` · DOPO ${a.errore.tentativi} TENTATIVI` : ""} · ${oraBreve(a.errore.t).slice(0, 5)}`));
+      box.append(el("div", "ag-err-testo", a.errore.testo));
+      if (a.errore.compito) box.append(el("div", "ag-err-compito", `Compito fermo: ${a.errore.compito}`));
+      card.append(box);
+    }
+    if (a.stato === "attesa-crediti" && a.riprovaAlle) card.append(el("div", "ag-compito", `Crediti finiti: riprovo alle ${oraBreve(a.riprovaAlle).slice(0, 5)} (o premi RIPRENDI)`));
     card.append(el("div", "ag-compito", a.compitoAttuale ? `${a.fatti}/${a.totale} · ${a.compitoAttuale}` : `${a.fatti}/${a.totale} compiti completati`));
 
     if (a.domanda) {
@@ -146,8 +155,8 @@ function disegna(stato, azioni) {
       b.addEventListener("click", fn);
       tasti.append(b);
     };
-    if (["lavora", "attesa-utente"].includes(a.stato)) bottone("PAUSA", () => azioni.ferma(a.id));
-    if (["fermo", "errore", "inattivo"].includes(a.stato)) bottone("RIPRENDI", () => azioni.riprendi(a.id));
+    if (["lavora", "attesa-utente", "attesa-crediti"].includes(a.stato)) bottone("PAUSA", () => azioni.ferma(a.id));
+    if (["fermo", "errore", "inattivo", "attesa-crediti"].includes(a.stato)) bottone("RIPRENDI", () => azioni.riprendi(a.id));
     bottone("ELIMINA", () => azioni.elimina(a.id));
     card.append(tasti);
     out.push(card);

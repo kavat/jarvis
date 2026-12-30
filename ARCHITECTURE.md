@@ -419,6 +419,19 @@ Rotte (`server.mjs`): `GET /api/agenti` (stato, domande aperte, novità), `POST 
 
 Limiti messi apposta (in `LIMITI`, `lib/agenti.mjs`): al massimo 8 agenti (`JARVIS_AGENTI_MAX`, tetto 16), 8 passi per compito, 160 chiamate all'AI per missione (i piani gratuiti hanno limiti giornalieri), 2 chiamate in parallelo in tutto, tre errori di fila e l'agente si ferma avvisando (si riprende con RIPRENDI). **Gli agenti non eseguono comandi, non toccano file e non navigano**: ragionano, scrivono e chiedono; l'AI non può far fare azioni al computer. Con Ollama (`num_predict: 180`) le risposte sono corte: è normale.
 
+**Se finiscono i crediti delle AI** (errore 429/402, «quota», «rate limit»…): è gestito a parte, non conta come errore.
+1. L'AI fissata a quell'agente viene messa da parte per 30 minuti e all'agente se ne dà **un'altra** pronta (preferendo una non usata dai colleghi). Il tentativo a vuoto non consuma il tetto di chiamate della missione.
+2. Se sono finite **tutte** (o anche la seconda va in errore), l'agente passa a `ATTESA CREDITI`: non perde il compito e riprova da solo dopo **2, 5, 15, 30 minuti** (poi ogni 30). La missione resta aperta. Jarvis lo dice a voce **una volta** ogni 15 minuti («i crediti delle intelligenze artificiali sono finiti… riprovano alle 14:30»).
+3. In ogni momento: RIPRENDI (o «riprendi gli agenti») riprova subito, PAUSA lo ferma. Dopo un riavvio del server l'attesa riparte da dove era.
+4. Gli errori **diversi** dai crediti (AI che non risponde, rete) restano come prima: tre tentativi di fila e l'agente si ferma (`ERRORE`).
+Con Ollama locale i crediti non esistono; con OpenAI vale la stessa attesa. Anche le attese per i crediti hanno un limite: dopo 6 (circa 2 ore) l'agente si ferma con `ERRORE`.
+
+**Quando un agente si ferma per un errore** (tre errori di fila, crediti rimasti finiti, tetto di chiamate, errore imprevisto), finiti i tentativi di ripresa:
+- il **motivo vero** (es. `l'AI non risponde (ECONNREFUSED …)`), il numero di tentativi e il compito rimasto in sospeso restano salvati sull'agente (campo `errore`, in `data/agenti.json`);
+- la **finestra AGENTI** si apre da sola (se era chiusa) e mostra sulla scheda dell'agente un riquadro in evidenza «ERRORE · DOPO N TENTATIVI» con il motivo; l'errore compare anche nel riepilogo della missione («PROBLEMI: …»);
+- **Jarvis lo dice a voce** («l'agente Ugo si è fermato dopo 3 tentativi. Motivo: … Puoi rimetterlo al lavoro dalla finestra degli agenti, oppure dire: riprendi l'agente Ugo»). Se è in standby, il testo compare a schermo e la frase viene detta appena è sveglio e libero. «A che punto sono gli agenti» include i motivi degli errori;
+- RIPRENDI (pulsante o voce) azzera l'errore e rimette l'agente al lavoro.
+
 **Non verificato**: provato con un finto FreeLLMAPI (agenti con AI diverse, domanda, risposta, riepilogo, ripresa dopo riavvio nei test), non con AI gratuite reali, né in un browser: la finestra e i comandi vocali vanno provati dal vivo.
 
 ## 7. Il backend (il server Node)

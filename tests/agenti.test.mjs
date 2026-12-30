@@ -160,7 +160,7 @@ test("se l'AI non risponde: tre errori e l'agente si ferma avvisando; si può ri
   const g = creaGestoreAgenti({
     ...disco(), limiti: FAST,
     ragiona: async ({ system }) => {
-      if (rotta) throw new Error("429 limite raggiunto");
+      if (rotta) throw new Error("connessione rifiutata");
       return system.includes("poche frasi chiare") ? "ok" : '{"azione":"fine","testo":"ce l\'ho fatta"}';
     },
   });
@@ -174,4 +174,146 @@ test("se l'AI non risponde: tre errori e l'agente si ferma avvisando; si può ri
   g.riprendi("solo");
   await g.attendi();
   assert.equal(g.stato().agenti[0].stato, "finito");
+});
+
+// ---------------------------------------------------------------- crediti finiti
+import { eQuota } from "../lib/agenti.mjs";
+
+test("eQuota: riconosce crediti/limiti finiti e non gli errori normali", () => {
+  assert.ok(eQuota({ status: 429 }));
+  assert.ok(eQuota({ status: 402 }));
+  assert.ok(eQuota(new Error("FreeLLMAPI 503: no available providers")));
+  assert.ok(eQuota(new Error("You exceeded your current quota")));
+  assert.ok(!eQuota(new Error("AI troppo lenta")));
+  assert.ok(!eQuota(new Error("fetch failed")));
+});
+
+test("crediti finiti su un'AI: l'agente passa a un'altra e lavora, senza contare errori", async () => {
+  const usate = [];
+  const g = creaGestoreAgenti({
+    ...disco(), limiti: FAST,
+    modelli: async () => ["ai-1", "ai-2", "ai-3"],
+    ragiona: async ({ brain, system }) => {
+      if (system.includes("poche frasi chiare")) return "ok";
+      usate.push(brain.model);
+      if (brain.model === "ai-1") throw Object.assign(new Error("429 quota"), { status: 429 });
+      return '{"azione":"fine","testo":"fatto"}';
+    },
+  });
+  await g.avvia();
+  await g.creaAgente({ nome: "Solo", compito: "qualcosa" }); // prende ai-1
+  await g.attendi();
+  const a = g.stato().agenti[0];
+  assert.equal(a.stato, "finito");
+  assert.equal(a.brain.model, "ai-2"); // ha cambiato AI da solo
+  assert.ok(a.log.some((l) => /ai-1 ha finito i crediti/.test(l.testo)));
+  assert.deepEqual(usate.slice(0, 2), ["ai-1", "ai-2"]);
+  assert.equal(g.stato().missioni[0].chiamate, 1); // il tentativo a vuoto non consuma il tetto della missione
+});
+
+test("crediti finiti su TUTTE le AI: l'agente aspetta, avvisa una volta, poi riprova da solo e finisce", async () => {
+  let senzaCrediti = true;
+  const g = creaGestoreAgenti({
+    ...disco(), limiti: { ...FAST, attesaCreditiMs: [30] },
+    modelli: async () => ["ai-1"],
+    ragiona: async ({ system }) => {
+      if (system.includes("poche frasi chiare")) return "ok";
+      if (senzaCrediti) throw Object.assign(new Error("429"), { status: 429 });
+      return '{"azione":"fine","testo":"fatto dopo l\'attesa"}';
+    },
+  });
+  await g.avvia();
+  await g.creaAgente({ nome: "Ugo", compito: "x" });
+  await g.attendi();
+  let s = g.stato();
+  assert.equal(s.agenti[0].stato, "attesa-crediti");
+  assert.ok(s.agenti[0].riprovaAlle > 0);
+  assert.equal(s.missioni[0].stato, "attiva"); // la missione NON si chiude, i compiti non si perdono
+  assert.equal(s.annunci.filter((x) => x.tipo === "crediti").length, 1);
+  senzaCrediti = false;
+  await new Promise((r) => setTimeout(r, 120)); // passa l'attesa
+  await g.attendi();
+  s = g.stato();
+  assert.equal(s.agenti[0].stato, "finito");
+  assert.equal(s.missioni[0].stato, "conclusa");
+  assert.equal(s.annunci.filter((x) => x.tipo === "crediti").length, 1); // non si ripete l'avviso
+});
+
+test("in attesa crediti: PAUSA e RIPRENDI funzionano, e dopo un riavvio del server l'attesa riparte", async () => {
+  const d = disco();
+  const g1 = creaGestoreAgenti({ ...d, limiti: { ...FAST, attesaCreditiMs: [60_000] }, ragiona: async () => { throw Object.assign(new Error("429"), { status: 429 }); } });
+  await g1.avvia();
+  await g1.creaAgente({ nome: "Ugo", compito: "x" });
+  await g1.attendi();
+  assert.equal(g1.stato().agenti[0].stato, "attesa-crediti");
+  await g1.spegni();
+  assert.equal(d.leggi().agenti[0].stato, "attesa-crediti"); // salvato così com'è
+
+  const g2 = creaGestoreAgenti({ ...d, limiti: FAST, ragiona: async ({ system }) => (system.includes("poche frasi chiare") ? "ok" : '{"azione":"fine","testo":"ok"}') });
+  await g2.avvia(); // l'attesa era già scaduta? no (60 s): resta in attesa finché non la si riprende a mano
+  assert.equal(g2.stato().agenti[0].stato, "attesa-crediti");
+  assert.equal(g2.ferma("ugo"), "Ugo");
+  assert.equal(g2.stato().agenti[0].stato, "fermo");
+  assert.equal(g2.riprendi("ugo"), "Ugo");
+  await g2.attendi();
+  assert.equal(g2.stato().agenti[0].stato, "finito");
+});
+
+// ---------------------------------------------------------------- errore finale: motivo vero, in finestra e a voce
+test("agente fermo per errore: il motivo vero resta salvato, è nello stato e viene annunciato; RIPRENDI lo azzera", async () => {
+  let rotta = true;
+  const g = creaGestoreAgenti({
+    ...disco(), limiti: FAST,
+    ragiona: async ({ system }) => {
+      if (rotta) throw new Error("ECONNREFUSED 127.0.0.1:3001");
+      return system.includes("poche frasi chiare") ? "ok" : '{"azione":"fine","testo":"ok"}';
+    },
+  });
+  await g.avvia();
+  await g.creaAgente({ nome: "Ugo", compito: "scrivere il testo" });
+  await g.attendi();
+  let s = g.stato();
+  const a = s.agenti[0];
+  assert.equal(a.stato, "errore");
+  assert.match(a.errore.testo, /ECONNREFUSED/);
+  assert.equal(a.errore.tentativi, 3);
+  assert.equal(a.errore.compito, "scrivere il testo");
+  const an = s.annunci.find((x) => x.tipo === "errore");
+  assert.match(an.testo, /Ugo si è fermato dopo 3 tentativi/);
+  assert.match(an.testo, /Motivo: .*ECONNREFUSED/);
+  assert.match(s.missioni[0].riepilogo, /PROBLEMI: Ugo: .*ECONNREFUSED/);
+  rotta = false;
+  g.riprendi("ugo");
+  assert.equal(g.stato().agenti[0].errore, null);
+  await g.attendi();
+  assert.equal(g.stato().agenti[0].stato, "finito");
+});
+
+test("crediti finiti troppe volte: alla fine l'agente si ferma con ERRORE e il motivo", async () => {
+  const g = creaGestoreAgenti({
+    ...disco(), limiti: { ...FAST, attesaCreditiMs: [5], maxAttese: 2 },
+    modelli: async () => ["ai-1"],
+    ragiona: async () => { throw Object.assign(new Error("429"), { status: 429 }); },
+  });
+  await g.avvia();
+  await g.creaAgente({ nome: "Zoe", compito: "x" });
+  for (let i = 0; i < 12 && g.stato().agenti[0].stato !== "errore"; i++) { await g.attendi(); await new Promise((r) => setTimeout(r, 20)); }
+  const a = g.stato().agenti[0];
+  assert.equal(a.stato, "errore");
+  assert.match(a.errore.testo, /crediti delle AI sono rimasti finiti/);
+  assert.equal(a.errore.tentativi, 2);
+  assert.ok(g.stato().annunci.some((x) => x.tipo === "errore" && /Zoe/.test(x.testo)));
+});
+
+test("tetto di chiamate raggiunto: errore con il motivo scritto", async () => {
+  const g = creaGestoreAgenti({
+    ...disco(), limiti: { ...FAST, maxChiamateMissione: 2, maxPassiCompito: 50 },
+    ragiona: async () => '{"azione":"nota","testo":"giro"}',
+  });
+  await g.avvia();
+  await g.creaAgente({ nome: "Ada", compito: "x" });
+  await g.attendi();
+  const a = g.stato().agenti[0];
+  assert.equal(a.stato, "errore");
+  assert.match(a.errore.testo, /tetto di 2 chiamate/);
 });
