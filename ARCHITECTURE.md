@@ -134,6 +134,7 @@ Se scegli **Ollama** come cervello e non usi voci a pagamento, le domande restan
 | `telefono.js` | Finestra della chiamata, cronometro, TERMINA; durante la chiamata Jarvis non esegue comandi | Browser |
 | `comanditelefono.js` | Capisce «chiama *contatto*» e le risposte sì/no/scelta | Browser |
 | `comanditv.js` | «Modalità televisione»: con la TV accesa Jarvis risponde solo se nella frase c'è il suo nome. Si accende con «Jarvis, modalità televisione» o col pulsante **TV**, si spegne con «Jarvis, disattiva la modalità televisione» o col pulsante; la scelta resta anche dopo aver ricaricato la pagina | Browser |
+| `comandidiagnostica.js` | «Esegui diagnostica» / «stato del sistema»: riconosce la frase e costruisce il riepilogo da leggere a voce con i dati del pannello D, del server e degli agenti | Browser |
 | `comandiagenti.js` | Comandi vocali per la squadra di agenti («crea una squadra di 3 agenti per…», «ferma/riprendi/elimina l'agente X», «a che punto sono gli agenti») e le risposte alle loro domande | Browser |
 | `agentiui.js` | Il contenuto della finestra olografica **AGENTI** (disegno sicuro, solo `textContent`) | Browser |
 | `lib/agenti.mjs` | Il motore degli agenti: missioni, agenti, bacheca, domande all'utente, salvataggio su disco, ripresa dopo il riavvio | Node |
@@ -300,6 +301,7 @@ Le espressioni sono scritte in `app.js` come "regex" (schemi di testo). Quasi tu
 | «disattiva / spegni le mani» | Lo ferma |
 | «riproduci *titolo*» / «riproduci *titolo* di *artista*» (anche «fai partire», «suona», «fammi sentire», «metti la canzone») | Cerca su YouTube e riproduce il risultato più adatto nella finestra video (sempre la stessa). Se un video non si può incorporare passa al successivo |
 | «pausa», «riprendi», «alza / abbassa il volume», «prossimo», «chiudi il video» | Governano il video aperto. Mentre un video suona si possono dire senza «Jarvis»; ogni altra richiesta richiede «Jarvis …» (il microfono sente anche la musica) |
+| «esegui diagnostica», «stato del sistema» (e varianti: elenco in `COMANDI.md`) | Apre il pannello diagnostico (come il tasto `D`, con le righe SISTEMA e AGENTI; AGENTI dice «NON ESISTONO» se non ce ne sono) e legge a voce i dati: pannello, `/api/setup`, `/api/net/health`, `/api/voice/health`, agenti (`comandidiagnostica.js`, `eseguiDiagnostica` in `app.js`) |
 | «riposa», «vai in standby», «buonanotte», «stop ascolto» | Standby |
 | «Ciao Jarvis», «ehi», «buongiorno»… | Briefing: saluto, impegni di oggi, «dimmi pure» |
 | «svegliati» o «Jarvis» (in standby) | Si risveglia e fa il briefing |
@@ -347,7 +349,7 @@ C'è **un solo aspetto**: azzurro olografico (orb, finestre, pannelli). Non esis
 
 | Tasto | Cosa fa |
 |---|---|
-| `D` | Mostra/nasconde la **diagnostica** (stato, microfono, motore, voce, cervello, ultimo testo sentito, note) |
+| `D` | Mostra/nasconde la **diagnostica** (stato, microfono, motore, registrazione, voce, cervello, sistema, agenti — «NON ESISTONO» se non ce ne sono —, rete, ultimo testo sentito, note). Si apre anche dicendo «esegui diagnostica» (che poi legge i dati a voce) |
 | `T` | Porta il cursore nella barra per **scrivere** a Jarvis invece di parlare |
 | `W` | Sveglia Jarvis a mano e dice «Sì?» |
 | `R` | **Reset**: ferma la voce, annulla la risposta in corso, svuota la cronologia e i sottotitoli |

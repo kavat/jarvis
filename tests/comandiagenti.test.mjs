@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { leggiComandoAgenti as L, siNo, leggiRispostaAgente, riepilogoVocale } from "../comandiagenti.js";
+import { leggiComandoAgenti as L, siNo, leggiRispostaAgente, riepilogoVocale, rigaAgenti } from "../comandiagenti.js";
 
 test("squadra e missione: numero, obiettivo con maiuscole e accenti conservati", () => {
   assert.deepEqual(L("Crea una squadra di 3 agenti per preparare un piano di studio"), { tipo: "missione", n: 3, obiettivo: "preparare un piano di studio" });
@@ -58,4 +58,10 @@ test("riepilogo a voce", () => {
   assert.match(r, /Ugo: cercare dati/);
   const e = riepilogoVocale({ agenti: [{ nome: "Ada", stato: "errore", errore: { testo: "l'AI non risponde (ECONNREFUSED)" } }], missioni: [] }, "signore");
   assert.match(e, /Ada è fermo per un errore: l'AI non risponde \(ECONNREFUSED\)/);
+});
+
+test("riga AGENTI della diagnostica", () => {
+  assert.equal(rigaAgenti({ agenti: [] }), "NON ESISTONO");
+  assert.equal(rigaAgenti(null), "NON ESISTONO");
+  assert.equal(rigaAgenti({ agenti: [{ stato: "lavora" }, { stato: "lavora" }, { stato: "attesa-utente" }, { stato: "errore" }] }), "4 · 2 AL LAVORO · 1 ASPETTA TE · 1 IN ERRORE");
 });

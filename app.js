@@ -21,8 +21,9 @@ import { leggiComandoMedia, COMANDI_SENZA_NOME, titoloBreve } from "./comandimed
 import { ChiamataTelefono } from "./telefono.js";
 import { leggiComandoAlexa } from "./comandialexa.js";
 import { leggiComandoTV, ignoraPerTV } from "./comanditv.js";
-import { leggiComandoAgenti, siNo, leggiRispostaAgente, riepilogoVocale } from "./comandiagenti.js";
+import { leggiComandoAgenti, siNo, leggiRispostaAgente, riepilogoVocale, rigaAgenti } from "./comandiagenti.js";
 import { preparaFinestraAgenti } from "./agentiui.js";
+import { leggiComandoDiagnostica, riepilogoDiagnostica } from "./comandidiagnostica.js";
 import { leggiComandoChiamata, capisciRisposta, PAROLE_TIPO } from "./comanditelefono.js";
 
 // Funzione abbreviata per ottenere un elemento HTML dal suo attributo id
@@ -1348,6 +1349,7 @@ async function aggiornaAgenti() {
   let st;
   try { st = await api("/api/agenti"); } catch { return; }
   statoAgenti = st;
+  debug("debugAgenti", rigaAgenti(st)); // riga AGENTI della diagnostica, sempre aggiornata
   uiAgenti?.aggiorna(st);
   annunciaAgenti(st);
 }
@@ -1395,6 +1397,27 @@ function annunciaAgenti(st) {
     api("/api/agenti/letti", { method: "POST", body: JSON.stringify({ ids: [x.id] }) }).catch(() => {});
     speak(`${chiAgenti()}, ${x.testo}`);
   }
+}
+
+/**
+ * «Esegui diagnostica» / «stato del sistema»: apre il pannello della diagnostica (come il tasto D),
+ * raccoglie i dati dal pannello e dal server e li legge a voce.
+ */
+async function eseguiDiagnostica() {
+  const chi = chiAgenti();
+  setDebugVisible(true);
+  debug("debugServer", "CONTROLLO IN CORSO…");
+  showReply("Eseguo la diagnostica del sistema…");
+  const leggi = (url) => api(url).catch(() => null);
+  const [setup, rete, voce] = await Promise.all([leggi("/api/setup"), leggi("/api/net/health"), leggi("/api/voice/health")]);
+  const testoDi = (id) => document.getElementById(id)?.textContent || "";
+  const pannello = {
+    stato: testoDi("debugState"), mic: testoDi("debugMic"), ascolto: testoDi("debugEngine"), rec: testoDi("debugRec"),
+    voce: testoDi("debugVoice"), mente: testoDi("debugMind"), rete: testoDi("debugNet"), sentito: testoDi("debugText"), note: testoDi("debugError"),
+  };
+  const r = riepilogoDiagnostica({ pannello, setup, rete, voce, agenti: statoAgenti }, chi);
+  debug("debugServer", r.riga);
+  return speak(r.testo);
 }
 
 /** Comandi vocali per gli agenti. */
@@ -1519,6 +1542,9 @@ async function handleIntent(text, { daVoce = false } = {}) {
     if (Date.now() - chiamataInAttesa.t > 30_000) chiamataInAttesa = null;
     else if (await rispondiADomandaChiamata(cleanCmd)) return;
   }
+
+  // «esegui diagnostica», «stato del sistema»: apre la diagnostica e la legge a voce
+  if (leggiComandoDiagnostica(cleanCmd)) return eseguiDiagnostica();
 
   // Conferma di un comando pesante sugli agenti («eliminare tutti gli agenti? sì»)
   if (confermaAgenti) {

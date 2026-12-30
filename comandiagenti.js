@@ -102,6 +102,15 @@ export function leggiRispostaAgente(testo) {
   return { tipo: "risposta", testo: originale };
 }
 
+/** La riga AGENTI del pannello diagnostico: «NON ESISTONO» oppure «3 · 2 AL LAVORO · 1 ASPETTA TE · 1 ERRORE». */
+export function rigaAgenti(stato) {
+  const ag = stato?.agenti || [];
+  if (!ag.length) return "NON ESISTONO";
+  const etichette = [["lavora", "AL LAVORO"], ["attesa-utente", "ASPETTA TE"], ["attesa-crediti", "ATTESA CREDITI"], ["fermo", "IN PAUSA"], ["inattivo", "FERMI"], ["finito", "FINITI"], ["errore", "IN ERRORE"]];
+  const parti = etichette.map(([s, e]) => [ag.filter((a) => a.stato === s).length, e]).filter(([n]) => n).map(([n, e]) => `${n} ${e}`);
+  return [String(ag.length), ...parti].join(" · ");
+}
+
 const STATI_PAROLE = { lavora: "sta lavorando", "attesa-utente": "aspetta una tua risposta", "attesa-crediti": "aspetta che tornino i crediti", finito: "ha finito", errore: "si è fermato per un errore", fermo: "è in pausa", inattivo: "è fermo" };
 
 /** Frase da dire a voce sullo stato della squadra. `stato` è la risposta di GET /api/agenti. */

@@ -134,6 +134,7 @@ If you choose **Ollama** as the brain and do not use paid voices, your questions
 | `telefono.js` | Call window, timer, END; during a call Jarvis does not run commands | Browser |
 | `comanditelefono.js` | Understands «call *contact*» and yes/no/choice answers | Browser |
 | `comanditv.js` | «TV mode»: with the TV on, Jarvis answers only if its name is in the sentence. Turn on with «Jarvis, modalità televisione» or the **TV** button, off with «Jarvis, disattiva la modalità televisione» or the button; the choice survives a page reload | Browser |
+| `comandidiagnostica.js` | «Esegui diagnostica» / «stato del sistema» (run diagnostics / system status): recognises the phrase and builds the summary read aloud from the D panel, the server and the agents | Browser |
 | `comandiagenti.js` | Voice commands for the agent team («crea una squadra di 3 agenti per…» = create a team of 3 agents for…, «ferma/riprendi/elimina l'agente X», «a che punto sono gli agenti») and the answers to their questions | Browser |
 | `agentiui.js` | The content of the **AGENTI** holographic window (safe drawing, `textContent` only) | Browser |
 | `lib/agenti.mjs` | The agent engine: missions, agents, bulletin board, questions to the user, saving to disk, resuming after a restart | Node |
@@ -303,6 +304,7 @@ The expressions are written in `app.js` as "regex" (text patterns). Almost all m
 | «disattiva / spegni le mani» | Stops it |
 | «riproduci *title*» / «riproduci *title* di *artist*» (also «fai partire», «suona», «fammi sentire», «metti la canzone») | Searches YouTube and plays the best match in the video window (always the same one). If a video cannot be embedded it moves to the next |
 | «pausa», «riprendi», «alza / abbassa il volume», «prossimo», «chiudi il video» | Control the open video. While a video plays you can say them without «Jarvis»; any other request needs «Jarvis …» (the microphone also hears the music) |
+| «esegui diagnostica», «stato del sistema» (and variants: list in `COMANDI.en.md`) | Opens the diagnostics panel (like the `D` key, with SISTEMA and AGENTI rows; AGENTI says «NON ESISTONO» (none exist) when there are none) and reads the data aloud: panel, `/api/setup`, `/api/net/health`, `/api/voice/health`, agents (`comandidiagnostica.js`, `eseguiDiagnostica` in `app.js`) |
 | «riposa», «vai in standby», «buonanotte», «stop ascolto» | Standby |
 | «Ciao Jarvis», «ehi», «buongiorno»… | Briefing: greeting, today's appointments, «dimmi pure» (go ahead) |
 | «svegliati» or «Jarvis» (in standby) | Wakes up and gives the briefing |
@@ -350,7 +352,7 @@ There is **one single look**: holographic blue (orb, windows, panels). There are
 
 | Key | What it does |
 |---|---|
-| `D` | Shows/hides the **diagnostics** (state, microphone, engine, voice, brain, last text heard, notes) |
+| `D` | Shows/hides the **diagnostics** (state, microphone, engine, recording, voice, brain, system, agents — «NON ESISTONO» (none exist) when there are none —, network, last text heard, notes). It also opens by saying «esegui diagnostica» (which then reads the data aloud) |
 | `T` | Puts the cursor in the bar to **type** to Jarvis instead of speaking |
 | `W` | Wakes Jarvis by hand and it says «Sì?» (Yes?) |
 | `R` | **Reset**: stops the voice, cancels the answer in progress, clears the history and the subtitles |

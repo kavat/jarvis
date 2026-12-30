@@ -23,12 +23,13 @@
 | «riposa» · «vai in standby» · «buonanotte» · «stop ascolto» | Goes to standby: keeps listening but answers only if you say «Jarvis» |
 | *(silence for the set time, 60 seconds by default)* | Goes back to standby by itself |
 
-## 3. Questions Jarvis solves by itself (no AI)
+## 3. Questions and diagnostics Jarvis solves by itself (no AI)
 
 | You say | What happens |
 |---|---|
 | «che ore sono» · «che ora è» · «mi dici l'ora» · «dimmi l'ora» · «che ore fai» · «l'ora esatta» | Tells the time |
 | «che giorno è» · «quanti ne abbiamo» · «che data è» · «in che giorno siamo» · «data di oggi / domani / ieri» · «che giorno della settimana è» (also with «domani», «dopodomani», «ieri», «l'altro ieri») | Tells the date (sentences over 9 words go to the AI) |
+| «esegui diagnostica» · «esegui diagnostica del sistema» · «stato del sistema» · «Jarvis, esegui diagnostica» · «avvia / lancia / fai / mostra la diagnostica» · «come sta il sistema» | **Opens the diagnostics panel** (the same as the `D` key, with extra SISTEMA and AGENTI rows; AGENTI shows «NON ESISTONO» (none exist) when there are no agents) and **reads the data aloud**: state, Internet, active brain and last AI used, FreeLLMAPI (how many AIs ready), Ollama, voice, Whisper, microphone (level), listening engine, calendar, agents (including those stopped by an error) and the latest notes. Ends with «Da controllare: …» (to check) if something is wrong, or «Non vedo problemi» (no problems). The panel stays open: close it with the `D` key |
 | «quanto fa 12 per 75» · «calcola 15% di 200» · «radice quadrata di 81» · «5 al quadrato» · «100 diviso 4» · «più», «meno», «per cento», spoken brackets | Calculator: answers the result at once |
 
 ## 4. Holographic windows and hands
@@ -112,7 +113,7 @@ Every sentence that matches none of the commands above goes to the brain (free, 
 
 | Key | What it does |
 |---|---|
-| `D` | Shows/hides diagnostics |
+| `D` | Shows/hides diagnostics (state, microphone, listening, recording, voice, brain, system, agents, network, last phrase heard, notes). By voice: «esegui diagnostica» |
 | `T` | Type to Jarvis instead of speaking |
 | `W` | Wakes Jarvis by hand («Sì?») |
 | `R` | Reset: stops the voice and cancels the current answer |
